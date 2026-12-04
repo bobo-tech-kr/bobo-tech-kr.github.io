@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>보보테크 · 방화셔터 감시</title>
+<meta name="application-name" content="보보테크">
+<meta name="apple-mobile-web-app-title" content="보보테크">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{font-family:Arial,"Malgun Gothic",sans-serif;background:#000;color:#ebe7df;margin:0;padding:0 12px 76px}
+button{padding:11px 14px;border:0;border-radius:8px;cursor:pointer;font-size:15px;background:#3a3a3a;color:#fff}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.6;cursor:default}
+.blue{background:#ff650d;font-weight:bold}
+.apply{background:#1f9d55;font-weight:bold}
+.danger{background:#b33}
+.small{padding:7px 11px;font-size:13px}
+input[type=text],input[type=password]{width:100%;padding:11px;margin:4px 0 10px;border-radius:8px;border:1px solid #555;background:#1e1e1e;color:#fff;font-size:16px}
+input[type=range]{width:100%}
+.panel{background:#141414;padding:14px;border-radius:12px;margin-bottom:12px;border:1px solid #262626}
+h3{margin:0 0 10px;font-size:16px}
+.lbl,.hint{font-size:13px;color:#9a968c}
+.value{color:#55d9ff;font-weight:bold}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+#topbar{display:flex;align-items:center;gap:12px;padding:8px 0;margin-bottom:10px;border-bottom:2px solid #ff650d}
+#topbar img{height:34px;width:auto;display:block;mix-blend-mode:lighten}
+#topbar .sub{font-size:12px;color:#bdb8ae;line-height:1.3}
+#topbar .dots{margin-left:auto;display:flex;gap:10px;font-size:12px;flex-wrap:wrap;justify-content:flex-end}
+#fsBtn{padding:6px 10px;font-size:16px}
+
+#alarmBanner{display:none;position:sticky;top:0;z-index:50;padding:14px;border-radius:12px;margin-bottom:12px;background:#c62828;color:#fff;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+#alarmBanner.flash{animation:flash 1s infinite}
+#alarmBanner.acked{background:#8a5a00;animation:none}
+@keyframes flash{50%{background:#4a0b0b}}
+#alarmText{font-size:20px;font-weight:bold;margin-bottom:4px}
+#alarmSub{font-size:14px;opacity:.9;margin-bottom:8px}
+#ackBtn{background:#fff;color:#000;font-weight:bold;padding:10px 22px}
+#muteNote{display:none;background:#b33;color:#fff;padding:10px;border-radius:10px;margin-bottom:12px;text-align:center;font-weight:bold;font-size:14px}
+
+#startOverlay{display:none;position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.95);flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px}
+#startOverlay button{font-size:24px;padding:22px 40px;border-radius:14px;background:#ff650d;font-weight:bold}
+#startOverlay p{color:#ccc;font-size:15px;line-height:1.6;max-width:480px}
+
+.status{border-radius:14px;padding:18px 16px;margin-bottom:12px;text-align:center;border:1px solid transparent}
+.status.ok{background:#10301c;border-color:#1f6b3b;color:#6ee79a}
+.status.warn{background:#3a2b08;border-color:#7a5a12;color:#ffc857}
+.status.bad{background:#3d1010;border-color:#8a2222;color:#ff7b7b}
+.status.wait{background:#1e1e1e;border-color:#333;color:#bbb}
+#stIcon{font-size:36px;line-height:1}
+#stTitle{font-size:22px;font-weight:bold;margin-top:6px}
+#stSub{font-size:14px;margin-top:4px}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.metrics div{background:#1b1b1b;border-radius:10px;padding:10px}
+.metrics b{display:block;font-size:18px;margin-top:2px}
+.lg{font-size:13px;line-height:1.5;padding:6px 0;border-top:1px solid #222;word-break:break-all}
+.lg:first-child{border-top:0}
+
+.home-grid{display:block}
+@media (min-width:900px){
+  body{padding:0 20px 76px}
+  .home-grid{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:16px;align-items:start}
+}
+#cameraBox{position:relative;width:min(100%,calc((100dvh - 215px) * 4 / 3));min-width:260px;aspect-ratio:4/3;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;margin:0 auto}
+#camera{width:100%;height:100%;display:block;pointer-events:none;object-fit:fill}
+#overlay{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}
+#loupe{position:absolute;width:120px;height:120px;border-radius:50%;border:3px solid #fff;display:none;pointer-events:none;box-shadow:0 0 10px #000}
+#editInfo{color:#ffcc55;min-height:18px;font-size:13px;margin:8px 0 0}
+.pad{display:grid;grid-template-columns:repeat(3,56px);gap:6px;justify-content:center;margin:10px 0 4px}
+.pad button{margin:0;height:46px;font-size:18px;padding:0}
+details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
+.mode.active{background:#f0a020;color:#000;font-weight:bold}
+
+.pg{display:none}
+#log,#savedLog{background:#1e1e1e;border:1px solid #333;border-radius:8px;padding:10px;font-size:13px;line-height:1.6;max-height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.set{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid #222;font-size:15px}
+.set:first-of-type{border-top:0}
+.sw{width:46px;height:26px;border-radius:13px;background:#555;position:relative;padding:0;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:#1f9d55}
+.sw.on::after{left:23px}
+.sw:disabled{opacity:.4}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+
+#tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:none;background:#0d0d0d;border-top:1px solid #262626}
+#tabbar button{flex:1;border-radius:0;background:transparent;color:#9a968c;padding:9px 0 8px;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:2px}
+#tabbar button span{font-size:20px;line-height:1}
+#tabbar button.on{color:#ff650d}
+
+/* 휴대폰(좁은 화면): 상태 → 사진 → 버튼 → 수치 → 알림 순서 */
+@media (max-width:899px){
+  .home-grid{display:flex;flex-direction:column}
+  .home-grid > div:first-child{display:contents}
+  #statusCard{order:1;padding:8px 12px;margin-bottom:8px}
+  #pCam{order:2;padding:10px;margin-bottom:8px}
+  #pBtns{order:3;padding:10px;margin-bottom:8px}
+  #pMetrics{order:4}
+  #pRecent{order:5}
+  #stIcon{display:inline;font-size:22px}
+  #stTitle{display:inline;font-size:18px;margin-left:8px}
+  #stSub{font-size:12px;margin-top:2px}
+  #topbar .sub{display:none}
+  #cameraBox{width:min(100%,calc((100dvh - 290px) * 4 / 3))}
+}
+</style>
+</head>
+<body>
+<header id="topbar">
+  <img src="logo.png" alt="BOBOTECH 보보테크">
+  <div class="sub">방화셔터 적치물<br>원격 감시</div>
+  <div class="dots"><span id="conn">● 서버 연결 중</span><span id="camOnline">● 카메라 확인 중</span></div>
+  <button id="fsBtn" type="button" onclick="toggleFullscreen()" title="전체화면">⛶</button>
+</header>
+
+<div id="startOverlay">
+  <button onclick="startMonitoring()">🖥️ 감시 시작</button>
+  <p>누르면 경보음이 켜지고, 화면이 꺼지지 않게 유지됩니다.<br>
+     태블릿을 충전기에 연결하고 볼륨을 크게 해 두세요.<br>
+     전체화면은 오른쪽 위 ⛶ 버튼으로 따로 켤 수 있습니다.</p>
+</div>
+
+<div class="panel" id="loginPanel" style="max-width:420px;margin:30px auto">
+  <h3>접속</h3>
+  <label>아이디</label>
+  <input id="user" type="text" value="firedoor-web" autocomplete="username">
+  <label>비밀번호</label>
+  <input id="pass" type="password" autocomplete="current-password">
+  <label><input type="checkbox" id="remember" checked> 이 기기에 저장 (다음부터 자동 접속)</label><br><br>
+  <button class="apply" onclick="doConnect()">연결</button>
+  <p id="loginMsg"></p>
+</div>
+
+<div id="main" style="display:none">
+  <div id="alarmBanner">
+    <div id="alarmText"></div>
+    <div id="alarmSub"></div>
+    <button id="ackBtn" onclick="ackAlarm()">🔕 확인 (소리 끄기)</button>
+  </div>
+  <div id="muteNote">🔕 경보가 꺼져 있습니다. 적치물이 감지돼도 울리지 않습니다.</div>
+
+  <section class="pg" id="pg-home">
+    <div class="home-grid">
+      <div>
+        <div class="status wait" id="statusCard">
+          <div id="stIcon">⏳</div>
+          <div id="stTitle">상태 확인 중</div>
+          <div id="stSub">카메라 신호를 기다리는 중입니다</div>
+        </div>
+        <div class="metrics" id="pMetrics">
+          <div><span class="lbl">변화 비율</span><b id="mChanged">-</b></div>
+          <div><span class="lbl">구조 일치</span><b id="mStruct">-</b></div>
+          <div><span class="lbl">영역 밖 변화</span><b id="mOutside">-</b></div>
+          <div><span class="lbl">AI 판정</span><b id="mAi">-</b></div>
+        </div>
+        <div class="panel" id="pBtns">
+          <div class="btns">
+            <button class="blue" onclick="runAI()">🤖 AI 적치 판정</button>
+            <button id="chkBtn" onclick="refreshStatus()">🔄 현재 상태 확인</button>
+          </div>
+          <p id="aiLine" class="hint" style="margin:10px 0 0">최근 AI 판정: -</p>
+        </div>
+        <div class="panel" id="pRecent">
+          <div class="row"><h3 style="margin:0">최근 알림</h3><a href="#" id="toLog" style="color:#ff9a4d;font-size:13px">전체 보기</a></div>
+          <div id="recent"></div>
+        </div>
+      </div>
+
+      <div class="panel" id="pCam">
+        <div class="row" style="margin-bottom:8px">
+          <h3 style="margin:0">카메라 영상</h3>
+          <div>
+            <button class="small" onclick="toggleFlip()">화면 회전</button>
+            <button class="blue small" onclick="requestPhoto()">📷 새로고침</button>
+          </div>
+        </div>
+        <div id="viewTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <button id="vTemp" class="small mode active" onclick="setView('temp')">🔁 현재 기준(임시)</button>
+          <button id="vUser" class="small mode" onclick="setView('user')">📌 내 기본 이미지</button>
+          <button id="vLive" class="small mode" onclick="setView('live')">📷 현재 사진</button>
+        </div>
+        <div id="cameraBox">
+          <img id="camera" alt="">
+          <canvas id="overlay" width="320" height="240"></canvas>
+          <canvas id="loupe" width="120" height="120"></canvas>
+        </div>
+        <p id="photoInfo" class="hint" style="text-align:center;margin:8px 0 0">사진을 받는 중...</p>
+        <p id="editInfo"></p>
+        <details>
+          <summary>감지 영역 편집</summary>
+          <div>
+            <button id="addBtn" class="mode small" onclick="toggleAdd()">➕ 점 추가 모드</button>
+            <button class="small" onclick="deleteSelected()">선택 점 삭제</button>
+            <button class="danger small" onclick="clearPolygon()">전체 지우기</button>
+          </div>
+          <div class="pad">
+            <span></span><button onclick="nudge(0,-1)">▲</button><span></span>
+            <button onclick="nudge(-1,0)">◀</button><button onclick="cycleSel()">⦿</button><button onclick="nudge(1,0)">▶</button>
+            <span></span><button onclick="nudge(0,1)">▼</button><span></span>
+          </div>
+          <p class="hint" style="text-align:center">점을 끌어서 조정 · 영역 안쪽을 끌면 전체 이동 · 방향키는 1픽셀씩</p>
+          <div style="text-align:center">
+            <button class="apply" onclick="applyPolygon()">✅ 영역 적용</button>
+            <button onclick="cancelEdit()">되돌리기</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="pg" id="pg-log">
+    <div class="panel">
+      <h3>카메라 저장 기록 (최근 50건)</h3>
+      <div id="savedLog">아직 받은 기록이 없습니다.</div>
+      <p><button class="danger small" onclick="clearSavedLog()">🗑 기록 지우기</button></p>
+    </div>
+    <div class="panel">
+      <h3>이 기기의 알림</h3>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <section class="pg" id="pg-set">
+    <div class="panel">
+      <h3>작업</h3>
+      <div class="btns">
+        <button onclick="saveBaseline()">💾 기준 이미지 저장</button>
+        <button class="blue" onclick="runAI()">🤖 AI 적치 판정</button>
+        <button onclick="testSiren()">🔔 경보음 테스트</button>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>동작 설정</h3>
+      <div class="set"><span>경보음 (소리와 경보 띠)</span><button class="sw on" id="swAlarm" type="button" aria-label="경보음"></button></div>
+      <div class="set"><span>감시 (끄면 1시간 뒤 자동 재개)</span><button class="sw" id="swMonitor" type="button" aria-label="감시" disabled></button></div>
+      <div class="set"><span>데이터 절약 모드</span><button class="sw" id="swSaver" type="button" aria-label="데이터 절약" disabled></button></div>
+      <div class="set"><span>카메라 화면 180도 회전</span><button class="sw on" id="swFlip" type="button" aria-label="화면 회전"></button></div>
+      <div class="set"><span>화면 켜짐 유지</span><span id="awake" class="lbl">감시 시작 전</span></div>
+    </div>
+    <div class="panel">
+      <h3>감지 민감도</h3>
+      <label class="lbl">블록 색 변화 민감도 (낮을수록 민감): <span id="thValue" class="value">-</span></label>
+      <input id="th" type="range" min="10" max="150" value="40" oninput="thValue.innerText=this.value">
+      <label class="lbl">일반 물체 감지 비율: <span id="raValue" class="value">-</span>%</label>
+      <input id="ra" type="range" min="0.5" max="50" step="0.5" value="4" oninput="raValue.innerText=this.value">
+      <label class="lbl">빨간색 물체 감지 비율: <span id="redValue" class="value">-</span>%</label>
+      <input id="red" type="range" min="0.2" max="20" step="0.1" value="1.5" oninput="redValue.innerText=this.value">
+      <br><br><button onclick="applySettings()">민감도 적용</button>
+    </div>
+    <div class="panel">
+      <h3>펌웨어</h3>
+      <p id="fwVer" class="hint" style="margin:0 0 10px">펌웨어 버전: 확인 중</p>
+      <button id="otaBtn" type="button">⬆ 펌웨어 업데이트</button>
+      <button id="rebootBtn" type="button" class="danger" style="margin-left:6px">🔄 카메라 재부팅</button>
+    </div>
+    <div class="panel"><button onclick="logout()">로그아웃</button></div>
+  </section>
+</div>
+
+<nav id="tabbar">
+  <button data-pg="home" class="on"><span>🏠</span>홈</button>
+  <button data-pg="log"><span>📋</span>기록</button>
+  <button data-pg="set"><span>⚙️</span>설정</button>
+</nav>
+
+<script>
+// ===== 접속 설정 =====
+const HOST = "wss://zeb19810.ala.asia-southeast1.emqxsl.com:8084/mqtt";
+const T = "firedoor/cam1";
+
+const STALE_MS = 150000;        // 카메라 신호가 이 시간 동안 없으면 "응답 없음" 경보 (2분 30초)
+const SERVER_DOWN_MS = 60000;   // 서버 연결이 이 시간 이상 끊기면 경보 (1분)
+
+const $ = id => document.getElementById(id);
+let client = null;
+let lastPhotoUrl = null;
+
+// ===== 로그 =====
+const logs = [];
+function log(msg){
+  const t = new Date().toLocaleTimeString("ko-KR", {hour12:false});
+  logs.unshift("[" + t + "] " + msg);
+  if (logs.length > 60) logs.length = 60;
+  $("log").textContent = logs.join("\n");
+  renderRecent();
+}
+function renderRecent(){
+  const box = $("recent");
+  box.textContent = "";
+  if (!logs.length){
+    const e = document.createElement("div");
+    e.className = "lbl"; e.textContent = "아직 알림이 없습니다";
+    box.appendChild(e);
+    return;
+  }
+  logs.slice(0, 5).forEach(l => {
+    const e = document.createElement("div");
+    e.className = "lg"; e.textContent = l;
+    box.appendChild(e);
+  });
+}
+renderRecent();
+
+// ===== 탭 =====
+function goPage(n){
+  document.querySelectorAll(".pg").forEach(p => p.style.display = (p.id === "pg-" + n) ? "block" : "none");
+  document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.pg === n));
+  if (n === "home") draw();
+}
+document.querySelectorAll("#tabbar button").forEach(b => b.addEventListener("click", () => goPage(b.dataset.pg)));
+$("toLog").addEventListener("click", e => { e.preventDefault(); goPage("log"); });
+
+// ===== 전체화면 (자동으로 켜지지 않고 버튼으로만) =====
+function toggleFullscreen(){
+  try{
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+  }catch(e){}
+}
+if (!document.documentElement.requestFullscreen) $("fsBtn").style.display = "none";
+document.addEventListener("fullscreenchange", () => {
+  $("fsBtn").textContent = document.fullscreenElement ? "🗗" : "⛶";
+});
+
+// ===== 경보음 (파일 없이 브라우저에서 직접 생성) =====
+let actx = null, sirenTimer = null, monitoring = false, alarmOff = false;
+
+function beep(freq, dur){
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = "square";
+  o.frequency.value = freq;
+  g.gain.value = 0.3;
+  o.connect(g); g.connect(actx.destination);
+  o.start();
+  o.stop(actx.currentTime + dur);
+}
+function sirenOn(){
+  if (alarmOff || sirenTimer || !actx) return;
+  if (actx.state === "suspended") actx.resume();
+  const play = () => { beep(880, 0.35); setTimeout(() => beep(660, 0.35), 450); };
+  play();
+  sirenTimer = setInterval(play, 1000);
+}
+function sirenOff(){
+  if (sirenTimer){ clearInterval(sirenTimer); sirenTimer = null; }
+}
+function testSiren(){
+  if (!actx){ alert("먼저 '감시 시작'을 눌러야 소리가 납니다."); showStartOverlay(); return; }
+  if (alarmOff){ alert("경보음이 꺼져 있습니다. 설정에서 먼저 켜세요."); return; }
+  sirenOn();
+  setTimeout(() => { if (!currentKey || currentKey === ackKey) sirenOff(); }, 3000);
+}
+
+// ===== 화면 꺼짐 방지 =====
+let wakeLock = null;
+async function keepAwake(){
+  if (!("wakeLock" in navigator)){ $("awake").textContent = "미지원"; return; }
+  try{
+    wakeLock = await navigator.wakeLock.request("screen");
+    $("awake").textContent = "🔆 유지 중";
+    wakeLock.addEventListener("release", () => { $("awake").textContent = "해제됨"; });
+  }catch(e){
+    $("awake").textContent = "실패";
+  }
+}
+
+function showStartOverlay(){ if (!monitoring) $("startOverlay").style.display = "flex"; }
+
+function startMonitoring(){
+  try{
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    actx.resume();
+    beep(1000, 0.15);   // 짧은 확인음
+  }catch(e){}
+  monitoring = true;
+  $("startOverlay").style.display = "none";
+  keepAwake();
+  log("🖥️ 감시를 시작했습니다. (경보음 켜짐)");
+  evaluateAlarm();
+}
+
+// ===== 경보 판정 =====
+let lastStatus = null;          // 마지막으로 받은 상태
+let lastStatusTime = 0;         // 마지막 상태를 받은 시각
+let camOnline = null;           // true / false / null(모름)
+let serverDownSince = Date.now();
+let currentKey = null;          // 현재 경보 종류
+let ackKey = null;              // 확인(소리 끔)한 경보 종류
+let otaUntil = 0;               // 펌웨어 업데이트 중에는 끊김 경보를 내지 않음
+
+function getProblem(){
+  const now = Date.now();
+  let p = null;
+  if (serverDownSince && now - serverDownSince > SERVER_DOWN_MS)
+    p = {key:"server", text:"🌐 서버 연결 끊김", sub:"인터넷(와이파이) 연결을 확인하세요."};
+  else if (camOnline === false)
+    p = {key:"offline", text:"📴 카메라 연결 끊김", sub:"카메라 전원과 LTE 공유기를 확인하세요."};
+  else if (camOnline === true && lastStatusTime && now - lastStatusTime > STALE_MS)
+    p = {key:"stale", text:"⏱ 카메라 응답 없음", sub:"카메라가 2분 이상 신호를 보내지 않습니다."};
+  else {
+    const d = lastStatus;
+    if (d && d.alarm){
+      if (d.alarmTamper && d.moved) p = {key:"moved", text:"📐 카메라 위치 변경 의심", sub:"카메라 위치를 확인하세요."};
+      else if (d.alarmTamper) p = {key:"cover", text:"📵 카메라 가림 의심", sub:"렌즈가 가려졌는지 확인하세요."};
+      else p = {key:"obstacle", text:"🚨 방화셔터 아래 적치물 감지!", sub:"현장을 확인하고 물건을 치워주세요."};
+    }
+  }
+  if (p && now < otaUntil && (p.key === "offline" || p.key === "stale")) return null;
+  return p;
+}
+
+// 첫 화면의 큰 상태 카드
+function setCard(cls, icon, title, sub){
+  $("statusCard").className = "status " + cls;
+  $("stIcon").textContent = icon;
+  $("stTitle").textContent = title;
+  $("stSub").textContent = sub;
+}
+function renderStatus(p){
+  if (p && (p.key === "server" || p.key === "offline" || p.key === "stale")){
+    setCard("warn", "📴", p.text.replace(/^\S+\s/, ""), p.sub);
+    return;
+  }
+  const d = lastStatus;
+  if (!d){ setCard("wait", "⏳", "상태 확인 중", "카메라 신호를 기다리는 중입니다"); return; }
+  if (d.monitor === false){ setCard("warn", "⏸", "감시 중지 중", "약 " + d.resumeMin + "분 후 자동으로 재개됩니다"); return; }
+  const need = d.need || 6;
+  if (d.alarm && d.alarmTamper) setCard("warn", "📐", d.moved ? "카메라 위치 변경 의심" : "카메라 가림 의심", d.moved ? "카메라 위치를 확인하세요" : "렌즈가 가려졌는지 확인하세요");
+  else if (d.alarm) setCard("bad", "🚨", "적치물 감지", "방화셔터 아래에 물건이 있습니다");
+  else if (d.checking) setCard("warn", "🤖", "AI 확인 중", "적치가 의심되어 AI가 확인하고 있습니다");
+  else if (d.lighting) setCard("warn", "💡", "조명 변화 감지", "안정되면 기준 이미지를 자동으로 갱신합니다");
+  else if (d.pending >= need && d.hold) setCard("ok", "✅", "정상", "AI 확인: 물건 없음 · 재확인 대기");
+  else if (d.pending > 0) setCard("warn", "🟡", "변화 감지, 지켜보는 중", Math.min(d.pending, need) + " / " + need);
+  else setCard("ok", "✅", "정상", "방화셔터 아래에 물건이 없습니다");
+}
+
+function evaluateAlarm(){
+  const p = getProblem();
+  const banner = $("alarmBanner");
+  const newKey = p ? p.key : null;
+
+  if (newKey !== currentKey){
+    if (newKey){
+      log("⚠ 경보: " + p.text);
+      if (newKey === "obstacle" || newKey === "moved" || newKey === "cover"){
+        if (viewMode !== "live") setView("live");      // 경보가 나면 기준 사진이 아니라 지금 사진을 보여줌
+        else send({cmd:"photo"}, true);
+      }
+    } else if (currentKey){
+      log("✅ 경보 해제 — 정상으로 돌아왔습니다.");
+    }
+    currentKey = newKey;
+    if (!newKey) ackKey = null;
+  }
+
+  renderStatus(p);
+
+  if (!p || alarmOff){
+    banner.style.display = "none";
+    sirenOff();
+    return;
+  }
+
+  banner.style.display = "block";
+  $("alarmText").textContent = p.text;
+  const since = new Date().toLocaleTimeString("ko-KR", {hour12:false});
+  if (!banner.dataset.key || banner.dataset.key !== p.key){ banner.dataset.key = p.key; banner.dataset.since = since; }
+  $("alarmSub").textContent = p.sub + " (발생 " + banner.dataset.since + ")";
+
+  if (ackKey === p.key){
+    banner.className = "acked";
+    $("ackBtn").style.display = "none";
+    $("alarmSub").textContent += " · 확인됨, 해결될 때까지 표시";
+    sirenOff();
+  } else {
+    banner.className = "flash";
+    $("ackBtn").style.display = "inline-block";
+    if (monitoring) sirenOn();
+  }
+}
+
+function ackAlarm(){
+  if (!currentKey) return;
+  ackKey = currentKey;
+  sirenOff();
+  log("🔕 경보 확인 (소리 끔)");
+  evaluateAlarm();
+}
+
+setInterval(() => {
+  evaluateAlarm();
+}, 5000);
+
+// ===== MQTT 연결 =====
+function setConn(ok, text){
+  $("conn").textContent = ok ? "🟢 서버 연결됨" : "🔴 " + (text || "서버 연결 끊김");
+  if (ok) serverDownSince = 0;
+  else if (!serverDownSince) serverDownSince = Date.now();
+}
+
+function doConnect(){
+  const u = $("user").value.trim(), p = $("pass").value;
+  if (!u || !p){ $("loginMsg").innerText = "아이디와 비밀번호를 입력하세요."; return; }
+  $("loginMsg").innerText = "연결 중...";
+  if (client){ try{ client.end(true); }catch(e){} }
+
+  client = mqtt.connect(HOST, {
+    username: u, password: p,
+    clientId: "web-" + Math.random().toString(16).slice(2, 10),
+    clean: true, reconnectPeriod: 3000, connectTimeout: 10000
+  });
+
+  client.on("connect", () => {
+    if ($("remember").checked){
+      try{ localStorage.setItem("fd_login", JSON.stringify({u, p})); }catch(e){}
+    }
+    $("loginPanel").style.display = "none";
+    $("main").style.display = "block";
+    $("tabbar").style.display = "flex";
+    $("loginMsg").innerText = "";
+    setConn(true);
+    client.subscribe([T + "/status", T + "/photo", T + "/event", T + "/online", T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none"]);
+    send({cmd: "hello"});
+    send({cmd: "photo"});
+    if (viewMode !== "live") send({cmd: "baseimg", which: viewMode});
+    log("서버에 연결했습니다.");
+    goPage("home");
+    showStartOverlay();
+  });
+  client.on("reconnect", () => setConn(false, "재연결 중..."));
+  client.on("close", () => setConn(false));
+  client.on("error", err => {
+    const m = String(err && err.message || err);
+    $("loginMsg").innerText = "연결 실패: " + m;
+    if (/auth|password|username/i.test(m)){
+      client.end(true);
+      try{ localStorage.removeItem("fd_login"); }catch(e){}
+      $("loginPanel").style.display = "block";
+      $("main").style.display = "none";
+      $("tabbar").style.display = "none";
+      $("loginMsg").innerText = "아이디 또는 비밀번호가 틀렸습니다.";
+    }
+  });
+  client.on("message", onMessage);
+}
+
+function logout(){
+  try{ localStorage.removeItem("fd_login"); }catch(e){}
+  if (client){ try{ client.end(true); }catch(e){} }
+  $("pass").value = "";
+  $("main").style.display = "none";
+  $("tabbar").style.display = "none";
+  $("loginPanel").style.display = "block";
+  sirenOff();
+}
+
+function send(obj, quiet){
+  if (!client || !client.connected){ if (!quiet) log("⚠ 서버에 연결되지 않았습니다."); return false; }
+  client.publish(T + "/cmd", JSON.stringify(obj));
+  return true;
+}
+
+// 화면으로 돌아오면 화면 켜짐 유지 다시 요청 + 최신 상태 요청
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible"){
+    if (monitoring) keepAwake();
+    if (client && client.connected) send({cmd: "hello"}, true);
+  }
+});
+
+// ===== 사진 보기 전환: 현재 기준(임시) / 내 기본 이미지 / 현재 사진 =====
+let viewMode = "temp";                       // 첫 화면은 현재 기준(임시) 사진
+const baseUrl = {temp: null, user: null};
+function baseLabel(k){
+  if (k === "user") return "📌 내가 저장한 기본 이미지";
+  const ago = lastStatus && typeof lastStatus.tmpAgo === "number" ? lastStatus.tmpAgo : -1;
+  if (ago < 0) return "🔁 현재 기준 사진 (저장된 기준, AI 임시 갱신 없음)";
+  const m = Math.floor(ago / 60);
+  return "🔁 현재 기준(임시) 사진 · " + (m < 1 ? "방금" : m + "분 전") + " 갱신";
+}
+function setView(m){
+  viewMode = m;
+  const ids = {temp: "vTemp", user: "vUser", live: "vLive"};
+  for (const k in ids) $(ids[k]).classList.toggle("active", k === m);
+  if (m === "live"){
+    if (lastPhotoUrl) img.src = lastPhotoUrl;
+    $("photoInfo").innerText = "사진을 받는 중...";
+    send({cmd: "photo"}, true);
+  } else {
+    if (baseUrl[m]) img.src = baseUrl[m];
+    $("photoInfo").innerText = "기준 사진을 받는 중...";
+    send({cmd: "baseimg", which: m}, true);
+  }
+}
+
+// ===== 받은 메시지 처리 =====
+const dec = new TextDecoder();
+function onMessage(topic, payload){
+  if (topic === T + "/photo"){
+    const blob = new Blob([payload], {type: "image/jpeg"});
+    if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
+    lastPhotoUrl = URL.createObjectURL(blob);
+    if (viewMode === "live"){
+      img.src = lastPhotoUrl;
+      $("photoInfo").innerText = "사진 시각: " + new Date().toLocaleTimeString("ko-KR", {hour12:false}) +
+                                 " (" + Math.round(payload.length / 1024) + "KB)";
+    }
+    return;
+  }
+  if (topic === T + "/baseimg/temp" || topic === T + "/baseimg/user"){
+    const k = topic.endsWith("/temp") ? "temp" : "user";
+    const blob = new Blob([payload], {type: "image/jpeg"});
+    if (baseUrl[k]) URL.revokeObjectURL(baseUrl[k]);
+    baseUrl[k] = URL.createObjectURL(blob);
+    if (viewMode === k){
+      img.src = baseUrl[k];
+      $("photoInfo").innerText = baseLabel(k) + " (" + Math.round(payload.length / 1024) + "KB)";
+    }
+    return;
+  }
+  const text = dec.decode(payload);
+  if (topic === T + "/baseimg/none"){
+    const k = (text === "user") ? "user" : "temp";
+    if (viewMode === k){
+      img.removeAttribute("src");
+      $("photoInfo").innerText = (k === "user")
+        ? "저장된 기본 이미지 사진이 아직 없습니다. 설정에서 '현재 화면을 기준 이미지로 저장'을 한 번 누르면 생깁니다."
+        : "현재 기준 사진이 아직 없습니다. 기준 이미지를 한 번 저장하면 생깁니다.";
+    }
+    return;
+  }
+  if (topic === T + "/online"){
+    camOnline = (text === "1");
+    $("camOnline").textContent = camOnline ? "🟢 카메라 온라인" : "🔴 카메라 오프라인";
+    if (camOnline) lastStatusTime = Date.now();
+    evaluateAlarm();
+    return;
+  }
+  if (topic === T + "/event"){
+    let msg = text;
+    try{ msg = JSON.parse(text).msg; }catch(e){}
+    log(msg);
+    if (viewMode !== "live" && /임시 기준으로 갱신|기준 이미지 저장 완료|기준 이미지를 자동 갱신/.test(msg)){
+      send({cmd: "baseimg", which: viewMode}, true);
+    }
+    return;
+  }
+  if (topic === T + "/log"){
+    $("savedLog").textContent = text || "저장된 기록이 없습니다.";
+    return;
+  }
+  if (topic === T + "/status"){
+    try{
+      const d = JSON.parse(text);
+      lastStatus = d;
+      lastStatusTime = Date.now();
+      showStatus(d);
+      evaluateAlarm();
+      if (checkWait) finishCheck(true);
+    }catch(e){}
+  }
+}
+
+let sliderTouched = false;
+document.querySelectorAll("input[type=range]").forEach(el =>
+  el.addEventListener("input", () => { sliderTouched = true; }));
+
+function setSwitch(id, on){
+  const b = $(id);
+  b.disabled = false;
+  b.classList.toggle("on", !!on);
+}
+let saverOn = false, monitorOn = true;
+
+function fixColorWord(s){ return String(s || "").replace(/분홍색?/g, "초록").replace(/핑크/g, "초록"); }
+function showStatus(d){
+  $("mChanged").innerText = Number(d.changed).toFixed(1) + "% (" + d.blocks + "/" + d.roiBlocks + ")";
+  $("mStruct").innerText = Math.round((d.struct ?? 1) * 100) + "%";
+  $("mOutside").innerText = Number(d.outside || 0).toFixed(1) + "%";
+  $("mAi").innerText = d.ai || "-";
+  $("mAi").title = fixColorWord(d.aiReason);
+  $("aiLine").textContent = "최근 AI 판정: " + (d.ai || "-") + (d.aiReason ? " (" + fixColorWord(d.aiReason) + ")" : "");
+
+  if (!sliderTouched){
+    $("th").value = d.blockTh;  $("thValue").innerText = d.blockTh;
+    $("ra").value = d.ratioTh;  $("raValue").innerText = Number(d.ratioTh).toFixed(1);
+    $("red").value = d.redTh;   $("redValue").innerText = Number(d.redTh).toFixed(1);
+  }
+  if (Array.isArray(d.poly)){
+    saved = copyPts(d.poly);
+    if (!dirty && !drag){ pts = copyPts(saved); draw(); }
+  }
+  if (typeof d.monitor === "boolean"){
+    monitorOn = d.monitor;  saverOn = !!d.saver;
+    setSwitch("swMonitor", monitorOn);
+    setSwitch("swSaver", saverOn);
+  }
+  $("fwVer").textContent = "펌웨어 버전: " + (d.fw || "알 수 없음 (OTA 기능 이전 버전)");
+}
+
+// ===== 버튼 =====
+function requestPhoto(){
+  if (viewMode !== "live"){ setView("live"); return; }
+  if (send({cmd: "photo"})) $("photoInfo").innerText = "사진을 받는 중...";
+}
+function saveBaseline(){
+  if (!confirm("지금 화면을 기준 이미지로 저장할까요?\n감지 영역 안에 물건이 없어야 합니다.")) return;
+  if (send({cmd: "baseline"})) log("기준 이미지 저장 요청");
+}
+let checkWait = false, checkTimer = null;
+function finishCheck(ok){
+  if (!checkWait) return;
+  checkWait = false;
+  clearTimeout(checkTimer);
+  const b = $("chkBtn");
+  b.disabled = false; b.textContent = "🔄 현재 상태 확인";
+  if (ok) log("✅ 현재 상태 확인 완료: " + $("stTitle").textContent + " (변화 " + $("mChanged").textContent + ")");
+  else log("❌ 카메라가 응답하지 않습니다. 카메라 전원과 연결을 확인하세요.");
+}
+function refreshStatus(){
+  if (checkWait) return;
+  if (!send({cmd: "hello"})) return;
+  send({cmd: "photo"}, true);
+  checkWait = true;
+  const b = $("chkBtn");
+  b.disabled = true; b.textContent = "⏳ 확인 중...";
+  log("🔄 현재 상태 확인 중...");
+  checkTimer = setTimeout(() => finishCheck(false), 8000);
+}
+function runAI(){
+  if (send({cmd: "ai"})) log("AI 판정 요청 (10초 정도 걸릴 수 있음)");
+}
+function applySettings(){
+  if (send({cmd: "set", th: +$("th").value, ra: +$("ra").value, red: +$("red").value})){
+    sliderTouched = false;
+  }
+}
+function clearSavedLog(){
+  if (camOnline !== true){ alert("카메라가 온라인일 때 지울 수 있습니다."); return; }
+  if (confirm("저장 기록을 모두 지울까요?\n모든 기기에서 지워지며 되돌릴 수 없습니다.")) send({cmd: "logclear"});
+}
+
+$("swAlarm").addEventListener("click", () => {
+  if (!alarmOff && !confirm("경보를 모두 끌까요?\n다시 켜기 전까지 소리와 경보 띠가 나오지 않습니다.")) return;
+  alarmOff = !alarmOff;
+  $("swAlarm").classList.toggle("on", !alarmOff);
+  $("muteNote").style.display = alarmOff ? "block" : "none";
+  log(alarmOff ? "🔕 경보 전체 끔" : "🔔 경보 다시 켬");
+  evaluateAlarm();
+});
+$("swMonitor").addEventListener("click", () => {
+  if (monitorOn && !confirm("전체 감시를 중지할까요?\n적치물이 있어도 감지하지 않습니다. (1시간 뒤 자동 재개)")) return;
+  send({cmd: "monitor", on: !monitorOn});
+});
+$("swSaver").addEventListener("click", () => send({cmd: "saver", on: !saverOn}));
+
+$("otaBtn").addEventListener("click", () => {
+  if (camOnline !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
+  if (!confirm("펌웨어를 업데이트할까요?\n\n- 새 펌웨어 파일을 카메라가 직접 받습니다 (LTE 데이터 약 1.3MB)\n- 1~2분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
+  if (send({cmd: "ota"})){
+    otaUntil = Date.now() + 240000;
+    log("⬆ 펌웨어 업데이트 요청 (1~2분 걸리며 카메라가 잠시 꺼집니다)");
+  }
+});
+
+$("rebootBtn").addEventListener("click", () => {
+  if (camOnline !== true){ alert("카메라가 온라인일 때만 재부팅할 수 있습니다."); return; }
+  if (!confirm("카메라를 재부팅할까요?\n\n- 약 30초~1분 동안 카메라가 꺼집니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
+  if (send({cmd: "reboot"})){
+    otaUntil = Date.now() + 180000;   // 재부팅 중에는 '연결 끊김' 경보를 내지 않음
+    log("🔄 카메라 재부팅 요청 (1분 정도 걸립니다)");
+  }
+});
+
+// ===== 화면 180도 회전 =====
+let flipped = true;
+try{ flipped = localStorage.getItem("camFlip") !== "0"; }catch(e){}
+function applyFlip(){
+  ["camera", "overlay", "loupe"].forEach(id => { $(id).style.transform = flipped ? "rotate(180deg)" : "none"; });
+  $("swFlip").classList.toggle("on", flipped);
+}
+function toggleFlip(){
+  flipped = !flipped;
+  try{ localStorage.setItem("camFlip", flipped ? "1" : "0"); }catch(e){}
+  applyFlip();
+}
+$("swFlip").addEventListener("click", toggleFlip);
+
+// ===== 감지 영역 편집 (좌표는 320x240 기준) =====
+const W = 320, H = 240;
+const img = $("camera"), box = $("cameraBox");
+const canvas = $("overlay"), ctx = canvas.getContext("2d");
+const loupe = $("loupe"), lctx = loupe.getContext("2d");
+
+let pts = [], saved = [], dirty = false, addMode = false, sel = -1, drag = null;
+
+function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+function copyPts(a){ return a.map(p => [p[0], p[1]]); }
+function rect(){ return canvas.getBoundingClientRect(); }
+function toImg(e){
+  const r = rect();
+  const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  return flipped ? [W - x, H - y] : [x, y];
+}
+function cssScale(){ return rect().width / W; }
+
+function tracePath(c, list){
+  c.beginPath();
+  list.forEach((p, i) => { if (i === 0) c.moveTo(p[0], p[1]); else c.lineTo(p[0], p[1]); });
+  if (list.length >= 3) c.closePath();
+}
+
+function draw(){
+  ctx.clearRect(0, 0, W, H);
+  const color = dirty ? "#ffcc00" : "#00ff55";
+  if (pts.length >= 2){
+    tracePath(ctx, pts);
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    if (pts.length >= 3){
+      ctx.fillStyle = dirty ? "rgba(255,200,0,0.15)" : "rgba(0,255,80,0.12)";
+      ctx.fill();
+    }
+  }
+  pts.forEach((p, i) => {
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], i === sel ? 7 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = i === sel ? "#ff3333" : "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
+  });
+  let s = addMode ? "➕ 점 추가 모드: 화면을 눌러 점을 추가하세요. " : "";
+  if (pts.length === 0) s = "점이 없습니다. '점 추가 모드'를 켜고 꼭짓점을 찍으세요.";
+  else if (addMode || sel >= 0 || dirty) s += sel >= 0 ? "선택: " + (sel + 1) + "번 점 (" + pts[sel][0] + ", " + pts[sel][1] + ")" : "선택: 영역 전체";
+  if (dirty) s += " · ⚠ 아직 적용 안 됨";
+  $("editInfo").innerText = s;
+}
+
+function showLoupe(e){
+  if (!drag || drag.type !== "pt"){ loupe.style.display = "none"; return; }
+  const p = pts[drag.idx];
+  const Z = 4, S = 120 / Z;
+  const sx = clamp(p[0] - S / 2, 0, W - S), sy = clamp(p[1] - S / 2, 0, H - S);
+  lctx.imageSmoothingEnabled = false;
+  lctx.fillStyle = "#000"; lctx.fillRect(0, 0, 120, 120);
+  const k = (img.naturalWidth || W) / W;
+  try{ lctx.drawImage(img, sx * k, sy * k, S * k, S * k, 0, 0, 120, 120); }catch(_){}
+  lctx.save(); lctx.scale(Z, Z); lctx.translate(-sx, -sy);
+  tracePath(lctx, pts); lctx.strokeStyle = "#ffcc00"; lctx.lineWidth = 0.5; lctx.stroke();
+  lctx.restore();
+  const cx = (p[0] - sx) * Z, cy = (p[1] - sy) * Z;
+  lctx.strokeStyle = "#ff3333"; lctx.lineWidth = 1;
+  lctx.beginPath(); lctx.moveTo(cx - 10, cy); lctx.lineTo(cx + 10, cy);
+  lctx.moveTo(cx, cy - 10); lctx.lineTo(cx, cy + 10); lctx.stroke();
+  const b = box.getBoundingClientRect();
+  let lx = e.clientX - b.left - 60, ly = e.clientY - b.top - 160;
+  if (ly < 0) ly = e.clientY - b.top + 50;
+  lx = clamp(lx, 0, b.width - 120);
+  loupe.style.left = lx + "px"; loupe.style.top = ly + "px";
+  loupe.style.display = "block";
+}
+
+function hitPoint(x, y){
+  const R = 24 / cssScale();
+  let best = -1, bd = R * R;
+  pts.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd){ bd = d; best = i; } });
+  return best;
+}
+function insidePoly(x, y){
+  if (pts.length < 3) return false;
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++){
+    const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+    if (((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c;
+  }
+  return c;
+}
+
+canvas.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  const [x, y] = toImg(e);
+  const h = hitPoint(x, y);
+  if (h >= 0){
+    sel = h; drag = {type: "pt", idx: h, sx: x, sy: y, orig: [pts[h][0], pts[h][1]]};
+  } else if (addMode){
+    if (pts.length >= 12){ alert("최대 12개 점까지 지정할 수 있습니다."); return; }
+    pts.push([Math.round(clamp(x, 0, W - 1)), Math.round(clamp(y, 0, H - 1))]);
+    sel = pts.length - 1; dirty = true;
+    drag = {type: "pt", idx: sel, sx: x, sy: y, orig: [pts[sel][0], pts[sel][1]]};
+  } else if (insidePoly(x, y)){
+    sel = -1; drag = {type: "poly", sx: x, sy: y, orig: copyPts(pts)};
+  } else {
+    sel = -1;
+  }
+  draw(); showLoupe(e);
+});
+
+canvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  e.preventDefault();
+  const [x, y] = toImg(e);
+  const dx = x - drag.sx, dy = y - drag.sy;
+  if (drag.type === "pt"){
+    pts[drag.idx] = [Math.round(clamp(drag.orig[0] + dx, 0, W - 1)), Math.round(clamp(drag.orig[1] + dy, 0, H - 1))];
+  } else {
+    const xs = drag.orig.map(p => p[0]), ys = drag.orig.map(p => p[1]);
+    const ddx = clamp(dx, -Math.min(...xs), W - 1 - Math.max(...xs));
+    const ddy = clamp(dy, -Math.min(...ys), H - 1 - Math.max(...ys));
+    pts = drag.orig.map(p => [Math.round(p[0] + ddx), Math.round(p[1] + ddy)]);
+  }
+  dirty = true;
+  draw(); showLoupe(e);
+});
+
+function endDrag(){ drag = null; loupe.style.display = "none"; draw(); }
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+
+function toggleAdd(){ addMode = !addMode; $("addBtn").classList.toggle("active", addMode); draw(); }
+function deleteSelected(){
+  if (sel < 0){ alert("삭제할 점을 먼저 선택하세요."); return; }
+  pts.splice(sel, 1); sel = -1; dirty = true; draw();
+}
+function clearPolygon(){
+  if (pts.length && !confirm("모든 점을 지울까요? (적용 전까지 실제 감지에는 반영되지 않습니다)")) return;
+  pts = []; sel = -1; dirty = true;
+  if (!addMode) toggleAdd(); else draw();
+}
+function nudge(dx, dy){
+  if (flipped){ dx = -dx; dy = -dy; }
+  if (!pts.length) return;
+  if (sel >= 0){
+    pts[sel] = [clamp(pts[sel][0] + dx, 0, W - 1), clamp(pts[sel][1] + dy, 0, H - 1)];
+  } else {
+    if (pts.some(p => p[0] + dx < 0 || p[0] + dx > W - 1 || p[1] + dy < 0 || p[1] + dy > H - 1)) return;
+    pts = pts.map(p => [p[0] + dx, p[1] + dy]);
+  }
+  dirty = true; draw();
+}
+function cycleSel(){ if (!pts.length) return; sel = (sel + 1 >= pts.length) ? -1 : sel + 1; draw(); }
+
+function applyPolygon(){
+  if (pts.length < 3){ alert("최소 3개 점이 필요합니다."); return; }
+  if (!send({cmd: "roi", pts: pts})) return;
+  saved = copyPts(pts); dirty = false; sel = -1;
+  if (addMode) toggleAdd(); else draw();
+  log("감지 영역 전송 — 영역을 바꿨다면 기준 이미지도 다시 저장하세요.");
+}
+function cancelEdit(){ pts = copyPts(saved); dirty = false; sel = -1; draw(); }
+
+img.onload = draw;
+applyFlip();
+goPage("home");
+draw();
+
+// ===== 저장된 계정으로 자동 접속 =====
+try{
+  const s = JSON.parse(localStorage.getItem("fd_login") || "null");
+  if (s && s.u && s.p){ $("user").value = s.u; $("pass").value = s.p; doConnect(); }
+}catch(e){}
+</script>
+<div style="text-align:center;color:#666;font-size:12px;margin:24px 0 12px">© 2026 보보테크 BOBOTECH · 방화셔터 적치물 감시 시스템</div>
+</body>
+</html>
