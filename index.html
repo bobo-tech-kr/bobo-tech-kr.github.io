@@ -109,6 +109,18 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 }
 #camTabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 #camTabs button{padding:9px 16px;font-size:15px}
+#ovGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.ovcard{background:#141414;border:2px solid #262626;border-radius:12px;padding:12px}
+.ovcard.ok{border-color:#1f6b3b}
+.ovcard.warn{border-color:#7a5a12}
+.ovcard.bad{border-color:#c62828;box-shadow:0 0 0 2px rgba(198,40,40,.35)}
+.ovimg{position:relative;width:100%;aspect-ratio:4/3;background:#000;overflow:hidden;border-radius:8px;margin:8px 0;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}
+.ovimg img{width:100%;height:100%;object-fit:fill;display:block}
+.ovstat{font-size:18px;font-weight:bold;margin:4px 0}
+.ovcard.ok .ovstat{color:#6ee79a}
+.ovcard.warn .ovstat{color:#ffc857}
+.ovcard.bad .ovstat{color:#ff7b7b}
+.ovmeta{font-size:12px;color:#9a968c;line-height:1.6;margin:4px 0 8px}
 </style>
 </head>
 <body>
@@ -145,6 +157,14 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
   </div>
   <div id="muteNote">🔕 경보가 꺼져 있습니다. 적치물이 감지돼도 울리지 않습니다.</div>
   <div id="camTabs"></div>
+
+  <section class="pg" id="pg-ov">
+    <div class="panel">
+      <div class="row"><h3 style="margin:0">📊 전체 현황</h3><button class="blue small" onclick="refreshAll()">📷 전체 사진 새로고침</button></div>
+      <p id="ovSummary" class="hint" style="margin:8px 0 0">-</p>
+    </div>
+    <div id="ovGrid"></div>
+  </section>
 
   <section class="pg" id="pg-home">
     <div class="home-grid">
@@ -265,7 +285,8 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 </div>
 
 <nav id="tabbar">
-  <button data-pg="home" class="on"><span>🏠</span>홈</button>
+  <button data-pg="ov" class="on"><span>📊</span>통합</button>
+  <button data-pg="home"><span>📷</span>개별</button>
   <button data-pg="log"><span>📋</span>기록</button>
   <button data-pg="set"><span>⚙️</span>설정</button>
 </nav>
@@ -281,14 +302,13 @@ try{ const c = localStorage.getItem("fd_cam"); if (CAMS.some(x => x.id === c)) c
 let T = BASE + cur;                   // 지금 보고 있는 카메라의 토픽
 const camName = id => (CAMS.find(c => c.id === id) || {}).name || id;
 const S = {};                         // 카메라별 상태
-CAMS.forEach(c => { S[c.id] = {status: null, statusTime: 0, online: null, otaUntil: 0}; });
+CAMS.forEach(c => { S[c.id] = {status: null, statusTime: 0, online: null, otaUntil: 0, photoUrl: null, photoTime: 0, photoKB: 0}; });
 
 const STALE_MS = 150000;        // 카메라 신호가 이 시간 동안 없으면 "응답 없음" 경보 (2분 30초)
 const SERVER_DOWN_MS = 60000;   // 서버 연결이 이 시간 이상 끊기면 경보 (1분)
 
 const $ = id => document.getElementById(id);
 let client = null;
-let lastPhotoUrl = null;
 
 // ===== 로그 =====
 const logs = [];
@@ -317,10 +337,14 @@ function renderRecent(){
 renderRecent();
 
 // ===== 탭 =====
+let curPage = "ov";
 function goPage(n){
+  curPage = n;
+  $("camTabs").style.display = (n === "ov") ? "none" : "";
   document.querySelectorAll(".pg").forEach(p => p.style.display = (p.id === "pg-" + n) ? "block" : "none");
   document.querySelectorAll("#tabbar button").forEach(b => b.classList.toggle("on", b.dataset.pg === n));
   if (n === "home") draw();
+  if (n === "ov") renderOverview();
 }
 document.querySelectorAll("#tabbar button").forEach(b => b.addEventListener("click", () => goPage(b.dataset.pg)));
 $("toLog").addEventListener("click", e => { e.preventDefault(); goPage("log"); });
@@ -441,26 +465,102 @@ function setCard(cls, icon, title, sub){
   $("stTitle").textContent = title;
   $("stSub").textContent = sub;
 }
-function renderStatus(p){
-  if (p && (p.kind === "server" || p.kind === "offline" || p.kind === "stale")){
-    setCard("warn", "📴", p.title, p.sub);
-    return;
-  }
-  const d = S[cur].status;
-  if (!d){ setCard("wait", "⏳", "상태 확인 중", "카메라 신호를 기다리는 중입니다"); return; }
-  if (d.monitor === false){ setCard("warn", "⏸", "감시 중지 중", "약 " + d.resumeMin + "분 후 자동으로 재개됩니다"); return; }
+function stateOf(id){
+  const st = S[id];
+  const p = camProblem(id);
+  if (p && (p.kind === "offline" || p.kind === "stale")) return ["warn", "📴", p.title, p.sub];
+  const d = st.status;
+  if (!d) return ["wait", "⏳", "상태 확인 중", "카메라 신호를 기다리는 중입니다"];
+  if (d.monitor === false) return ["warn", "⏸", "감시 중지 중", "약 " + d.resumeMin + "분 후 자동으로 재개됩니다"];
   const need = d.need || 6;
-  if (d.alarm && d.alarmTamper) setCard("warn", "📐", d.moved ? "카메라 위치 변경 의심" : "카메라 가림 의심", d.moved ? "카메라 위치를 확인하세요" : "렌즈가 가려졌는지 확인하세요");
-  else if (d.alarm) setCard("bad", "🚨", "적치물 감지", "방화셔터 아래에 물건이 있습니다");
-  else if (d.checking) setCard("warn", "🤖", "AI 확인 중", "적치가 의심되어 AI가 확인하고 있습니다");
-  else if (d.lighting) setCard("warn", "💡", "조명 변화 감지", "안정되면 기준 이미지를 자동으로 갱신합니다");
-  else if (d.pending >= need && d.hold) setCard("ok", "✅", "정상", "AI 확인: 물건 없음 · 재확인 대기");
-  else if (d.pending > 0) setCard("warn", "🟡", "변화 감지, 지켜보는 중", Math.min(d.pending, need) + " / " + need);
-  else setCard("ok", "✅", "정상", "방화셔터 아래에 물건이 없습니다");
+  if (d.alarm && d.alarmTamper) return ["warn", "📐", d.moved ? "카메라 위치 변경 의심" : "카메라 가림 의심", d.moved ? "카메라 위치를 확인하세요" : "렌즈가 가려졌는지 확인하세요"];
+  if (d.alarm) return ["bad", "🚨", "적치물 감지", "방화셔터 아래에 물건이 있습니다"];
+  if (d.checking) return ["warn", "🤖", "AI 확인 중", "적치가 의심되어 AI가 확인하고 있습니다"];
+  if (d.lighting) return ["warn", "💡", "조명 변화 감지", "안정되면 기준 이미지를 자동으로 갱신합니다"];
+  if (d.pending >= need && d.hold) return ["ok", "✅", "정상", "AI 확인: 물건 없음 · 재확인 대기"];
+  if (d.pending > 0) return ["warn", "🟡", "변화 감지, 지켜보는 중", Math.min(d.pending, need) + " / " + need];
+  return ["ok", "✅", "정상", "방화셔터 아래에 물건이 없습니다"];
 }
+function renderStatus(p){
+  if (p && p.kind === "server"){ setCard("warn", "📴", p.title, p.sub); return; }
+  const r = stateOf(cur);
+  setCard(r[0], r[1], r[2], r[3]);
+}
+
+// ===== 통합 현황 =====
+function agoText(ms){
+  if (!ms) return "-";
+  const sec = Math.round((Date.now() - ms) / 1000);
+  if (sec < 10) return "방금";
+  if (sec < 60) return sec + "초 전";
+  const m = Math.floor(sec / 60);
+  return m < 60 ? m + "분 전" : Math.floor(m / 60) + "시간 전";
+}
+function mk(tag, cls, text){
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function renderOverview(){
+  if (curPage !== "ov") return;
+  const grid = $("ovGrid");
+  grid.textContent = "";
+  let nOk = 0, nAlarm = 0, nOff = 0;
+  CAMS.forEach(c => {
+    const st = S[c.id], d = st.status, r = stateOf(c.id);
+    if (r[0] === "bad" || (d && d.alarm)) nAlarm++;
+    else if (st.online !== true) nOff++;
+    else nOk++;
+
+    const dot = st.online === true ? "🟢" : st.online === false ? "🔴" : "⚪";
+    const card = mk("div", "ovcard " + r[0]);
+    const head = mk("div", "row");
+    head.appendChild(mk("h3", "", c.name + " " + dot));
+    head.appendChild(mk("span", "lbl", st.online === true ? "온라인" : st.online === false ? "오프라인" : "확인 중"));
+    card.appendChild(head);
+
+    const box = mk("div", "ovimg");
+    if (st.photoUrl){
+      const im = document.createElement("img");
+      im.src = st.photoUrl;
+      im.alt = c.name;
+      im.style.transform = flipped ? "rotate(180deg)" : "none";
+      box.appendChild(im);
+    } else {
+      box.textContent = "사진 없음 · 아래 버튼으로 받기";
+    }
+    card.appendChild(box);
+
+    card.appendChild(mk("div", "ovstat", r[1] + " " + r[2]));
+    card.appendChild(mk("div", "hint", r[3]));
+    let meta = "신호 " + agoText(st.statusTime) + " · 사진 " + (st.photoTime ? agoText(st.photoTime) + " (" + st.photoKB + "KB)" : "-");
+    if (d) meta += "\n변화 " + Number(d.changed).toFixed(1) + "% · AI " + (d.ai || "-") + (d.fw ? " · 펌웨어 " + d.fw : "");
+    const m = mk("div", "ovmeta", meta);
+    m.style.whiteSpace = "pre-line";
+    card.appendChild(m);
+
+    const btns = mk("div", "btns");
+    const b1 = mk("button", "small", "📷 사진 새로고침");
+    b1.onclick = () => { sendTo(c.id, {cmd: "hello"}, true); sendTo(c.id, {cmd: "photo"}); };
+    const b2 = mk("button", "blue small", "🔍 자세히 보기");
+    b2.onclick = () => openCam(c.id);
+    btns.appendChild(b1); btns.appendChild(b2);
+    card.appendChild(btns);
+    grid.appendChild(card);
+  });
+  $("ovSummary").textContent = "전체 " + CAMS.length + "대 · 정상 " + nOk + " · 경보 " + nAlarm + " · 연결 안 됨 " + nOff;
+}
+function refreshAll(){
+  if (!client || !client.connected){ log("⚠ 서버에 연결되지 않았습니다."); return; }
+  CAMS.forEach(c => { sendTo(c.id, {cmd: "hello"}, true); sendTo(c.id, {cmd: "photo"}, true); });
+  log("📷 전체 카메라 사진 요청");
+}
+function openCam(id){ selectCam(id); goPage("home"); }
 
 function onNewProblem(p){
   if (!p.cam || !/^(obstacle|moved|cover)$/.test(p.kind)) return;
+  if (curPage === "ov"){ sendTo(p.cam, {cmd: "photo"}, true); return; }   // 통합 화면에서는 화면 이동 없이 사진만 갱신
   if (p.cam !== cur){
     if (!dirty) selectCam(p.cam, true);   // 다른 카메라에서 경보가 나면 그 카메라 화면으로 (영역 편집 중이면 제외)
     return;
@@ -490,6 +590,7 @@ function evaluateAlarm(){
   added.forEach(onNewProblem);
   updateDots();
   renderCamTabs();
+  renderOverview();
 
   renderStatus(list.find(p => p.kind === "server" || (p.cam === cur && (p.kind === "offline" || p.kind === "stale"))) || null);
 
@@ -561,14 +662,14 @@ function doConnect(){
     $("loginMsg").innerText = "";
     setConn(true);
     const subs = [];
-    CAMS.forEach(c => ["status", "event", "online"].forEach(k => subs.push(BASE + c.id + "/" + k)));
-    subs.push(T + "/photo", T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none");
+    CAMS.forEach(c => ["status", "event", "online", "photo"].forEach(k => subs.push(BASE + c.id + "/" + k)));
+    subs.push(T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none");
     client.subscribe(subs);
     CAMS.forEach(c => sendTo(c.id, {cmd: "hello"}, true));
-    send({cmd: "photo"});
+    CAMS.forEach(c => sendTo(c.id, {cmd: "photo"}, true));
     if (viewMode !== "live") send({cmd: "baseimg", which: viewMode});
     log("서버에 연결했습니다.");
-    goPage("home");
+    goPage("ov");
     showStartOverlay();
   });
   client.on("reconnect", () => setConn(false, "재연결 중..."));
@@ -629,7 +730,7 @@ function setView(m){
   const ids = {temp: "vTemp", user: "vUser", live: "vLive"};
   for (const k in ids) $(ids[k]).classList.toggle("active", k === m);
   if (m === "live"){
-    if (lastPhotoUrl) img.src = lastPhotoUrl;
+    if (S[cur].photoUrl) img.src = S[cur].photoUrl;
     $("photoInfo").innerText = "사진을 받는 중...";
     send({cmd: "photo"}, true);
   } else {
@@ -666,13 +767,12 @@ function selectCam(id, live){
   if (id !== cur){
     const old = T;
     const ok = client && client.connected;
-    if (ok){ try{ client.unsubscribe([old + "/photo", old + "/log", old + "/baseimg/temp", old + "/baseimg/user", old + "/baseimg/none"]); }catch(e){} }
+    if (ok){ try{ client.unsubscribe([old + "/log", old + "/baseimg/temp", old + "/baseimg/user", old + "/baseimg/none"]); }catch(e){} }
     cur = id; T = BASE + cur;
     try{ localStorage.setItem("fd_cam", cur); }catch(e){}
-    if (ok){ client.subscribe([T + "/photo", T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none"]); }
+    if (ok){ client.subscribe([T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none"]); }
 
     // 이전 카메라 화면 정리
-    if (lastPhotoUrl){ URL.revokeObjectURL(lastPhotoUrl); lastPhotoUrl = null; }
     ["temp", "user"].forEach(k => { if (baseUrl[k]){ URL.revokeObjectURL(baseUrl[k]); baseUrl[k] = null; } });
     img.removeAttribute("src");
     $("photoInfo").innerText = "사진을 받는 중...";
@@ -704,12 +804,15 @@ function onMessage(topic, payload){
   const id = m[1], kind = m[2];
 
   if (kind === "photo"){
-    if (id !== cur) return;
     const blob = new Blob([payload], {type: "image/jpeg"});
-    if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
-    lastPhotoUrl = URL.createObjectURL(blob);
+    if (S[id].photoUrl) URL.revokeObjectURL(S[id].photoUrl);
+    S[id].photoUrl = URL.createObjectURL(blob);
+    S[id].photoTime = Date.now();
+    S[id].photoKB = Math.round(payload.length / 1024);
+    renderOverview();
+    if (id !== cur) return;
     if (viewMode === "live"){
-      img.src = lastPhotoUrl;
+      img.src = S[cur].photoUrl;
       $("photoInfo").innerText = "사진 시각: " + new Date().toLocaleTimeString("ko-KR", {hour12:false}) +
                                  " (" + Math.round(payload.length / 1024) + "KB)";
     }
@@ -896,6 +999,7 @@ function toggleFlip(){
   flipped = !flipped;
   try{ localStorage.setItem("camFlip", flipped ? "1" : "0"); }catch(e){}
   applyFlip();
+  renderOverview();
 }
 $("swFlip").addEventListener("click", toggleFlip);
 
@@ -1063,7 +1167,7 @@ function cancelEdit(){ pts = copyPts(saved); dirty = false; sel = -1; draw(); }
 
 img.onload = draw;
 applyFlip();
-goPage("home");
+goPage("ov");
 draw();
 
 renderCamTabs();
