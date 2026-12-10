@@ -846,13 +846,10 @@ function doConnect(){
     $("tabbar").style.display = "flex";
     $("loginMsg").innerText = "";
     setConn(true);
-    const subs = [];
-    CAMS.forEach(c => ["status", "event", "online", "photo"].forEach(k => subs.push(BASE + c.id + "/" + k)));
-    subs.push(T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none");
-    client.subscribe(subs, (err, granted) => {
-      if (err){ log("⚠ 구독 오류: " + err.message); return; }
-      (granted || []).forEach(g => { if (g.qos === 128) log("⚠ 구독이 거부됨: " + g.topic); });
-    });
+    // 모든 카메라의 상태/알림/연결/사진은 와일드카드 4개로, 현재 카메라의 기록·기준 사진은 2개로 (총 6개)
+    const subs = ["+/status", "+/event", "+/online", "+/photo"].map(k => BASE + k);
+    subs.push(T + "/log", T + "/baseimg/#");
+    subAll(subs);
     CAMS.forEach(c => sendTo(c.id, {cmd: "hello"}, true));
     CAMS.forEach(c => sendTo(c.id, {cmd: "photo"}, true));
     if (viewMode !== "live") requestBase(viewMode);
@@ -924,7 +921,7 @@ function requestBase(m){
     log("⏳ [" + camName(camId) + "] 기준 사진 응답이 없어 다시 요청합니다");
     try{
       const tp = BASE + camId + "/baseimg/";
-      client.subscribe([tp + "temp", tp + "user", tp + "none"]); send({cmd: "baseimg", which: m}, true);
+      subAll([tp + "#"]); send({cmd: "baseimg", which: m}, true);
     }catch(e){ send({cmd: "baseimg", which: m}, true); }
     baseTimer = setTimeout(() => {
       if (cur !== camId || viewMode !== m || baseUrl[m]) return;
@@ -976,16 +973,27 @@ function renderCamTabs(){
     box.appendChild(b);
   });
 }
+// 주소를 하나씩 구독하고, 실패한 주소는 이름까지 기록에 남김
+function subAll(list){
+  list.forEach(t => {
+    try{
+      client.subscribe(t, (err, granted) => {
+        if (err) log("⚠ 구독 실패: " + t.replace(BASE, "") + " (" + err.message + ")");
+        else (granted || []).forEach(g => { if (g.qos === 128) log("⚠ 구독 거부: " + t.replace(BASE, "")); });
+      });
+    }catch(e){ log("⚠ 구독 오류: " + t.replace(BASE, "")); }
+  });
+}
 function selectCam(id, live){
   if (!S[id]) return;
   if (id === cur && !live) return;
   if (id !== cur){
     const old = T;
     const ok = client && client.connected;
-    if (ok){ try{ client.unsubscribe([old + "/log", old + "/baseimg/temp", old + "/baseimg/user", old + "/baseimg/none"]); }catch(e){} }
+    if (ok){ try{ client.unsubscribe([old + "/log", old + "/baseimg/#"]); }catch(e){} }
     cur = id; T = BASE + cur;
     try{ localStorage.setItem("fd_cam", cur); }catch(e){}
-    if (ok){ client.subscribe([T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none"]); }
+    if (ok){ subAll([T + "/log", T + "/baseimg/#"]); }
 
     // 이전 카메라 화면 정리
     ["temp", "user"].forEach(k => { if (baseUrl[k]){ URL.revokeObjectURL(baseUrl[k]); baseUrl[k] = null; } });
