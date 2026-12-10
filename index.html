@@ -107,6 +107,8 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
   #topbar .sub{display:none}
   #cameraBox{width:min(100%,calc((100dvh - 290px) * 4 / 3))}
 }
+#camTabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+#camTabs button{padding:9px 16px;font-size:15px}
 </style>
 </head>
 <body>
@@ -142,6 +144,7 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
     <button id="ackBtn" onclick="ackAlarm()">🔕 확인 (소리 끄기)</button>
   </div>
   <div id="muteNote">🔕 경보가 꺼져 있습니다. 적치물이 감지돼도 울리지 않습니다.</div>
+  <div id="camTabs"></div>
 
   <section class="pg" id="pg-home">
     <div class="home-grid">
@@ -270,7 +273,15 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 <script>
 // ===== 접속 설정 =====
 const HOST = "wss://zeb19810.ala.asia-southeast1.emqxsl.com:8084/mqtt";
-const T = "firedoor/cam1";
+const BASE = "firedoor/";
+// 카메라 목록 (늘리려면 한 줄 추가: {id:"cam3", name:"3호기"})
+const CAMS = [{id:"cam1", name:"1호기"}, {id:"cam2", name:"2호기"}];
+let cur = CAMS[0].id;                 // 지금 화면에 보고 있는 카메라
+try{ const c = localStorage.getItem("fd_cam"); if (CAMS.some(x => x.id === c)) cur = c; }catch(e){}
+let T = BASE + cur;                   // 지금 보고 있는 카메라의 토픽
+const camName = id => (CAMS.find(c => c.id === id) || {}).name || id;
+const S = {};                         // 카메라별 상태
+CAMS.forEach(c => { S[c.id] = {status: null, statusTime: 0, online: null, otaUntil: 0}; });
 
 const STALE_MS = 150000;        // 카메라 신호가 이 시간 동안 없으면 "응답 없음" 경보 (2분 30초)
 const SERVER_DOWN_MS = 60000;   // 서버 연결이 이 시간 이상 끊기면 경보 (1분)
@@ -353,7 +364,7 @@ function testSiren(){
   if (!actx){ alert("먼저 '감시 시작'을 눌러야 소리가 납니다."); showStartOverlay(); return; }
   if (alarmOff){ alert("경보음이 꺼져 있습니다. 설정에서 먼저 켜세요."); return; }
   sirenOn();
-  setTimeout(() => { if (!currentKey || currentKey === ackKey) sirenOff(); }, 3000);
+  setTimeout(() => { if (!currentKeys.length || currentKeys.every(k => ackSet.has(k))) sirenOff(); }, 3000);
 }
 
 // ===== 화면 꺼짐 방지 =====
@@ -385,33 +396,42 @@ function startMonitoring(){
 }
 
 // ===== 경보 판정 =====
-let lastStatus = null;          // 마지막으로 받은 상태
-let lastStatusTime = 0;         // 마지막 상태를 받은 시각
-let camOnline = null;           // true / false / null(모름)
 let serverDownSince = Date.now();
-let currentKey = null;          // 현재 경보 종류
-let ackKey = null;              // 확인(소리 끔)한 경보 종류
-let otaUntil = 0;               // 펌웨어 업데이트 중에는 끊김 경보를 내지 않음
+let currentKeys = [];           // 지금 울리고 있는 경보 목록 (카메라:종류)
+let prevList = [];              // 직전 경보 목록 (해제 알림용)
+let ackSet = new Set();         // 확인(소리 끔)한 경보
+let shownKey = null;            // 배너에 표시 중인 경보
+let sinceMap = {};              // 경보 발생 시각
 
-function getProblem(){
-  const now = Date.now();
+function camProblem(id){
+  const st = S[id], now = Date.now(), d = st.status;
   let p = null;
-  if (serverDownSince && now - serverDownSince > SERVER_DOWN_MS)
-    p = {key:"server", text:"🌐 서버 연결 끊김", sub:"인터넷(와이파이) 연결을 확인하세요."};
-  else if (camOnline === false)
-    p = {key:"offline", text:"📴 카메라 연결 끊김", sub:"카메라 전원과 LTE 공유기를 확인하세요."};
-  else if (camOnline === true && lastStatusTime && now - lastStatusTime > STALE_MS)
-    p = {key:"stale", text:"⏱ 카메라 응답 없음", sub:"카메라가 2분 이상 신호를 보내지 않습니다."};
-  else {
-    const d = lastStatus;
-    if (d && d.alarm){
-      if (d.alarmTamper && d.moved) p = {key:"moved", text:"📐 카메라 위치 변경 의심", sub:"카메라 위치를 확인하세요."};
-      else if (d.alarmTamper) p = {key:"cover", text:"📵 카메라 가림 의심", sub:"렌즈가 가려졌는지 확인하세요."};
-      else p = {key:"obstacle", text:"🚨 방화셔터 아래 적치물 감지!", sub:"현장을 확인하고 물건을 치워주세요."};
-    }
+  if (st.online === false)
+    p = {kind:"offline", icon:"📴", title:"카메라 연결 끊김", sub:"카메라 전원과 LTE 공유기를 확인하세요."};
+  else if (st.online === true && st.statusTime && now - st.statusTime > STALE_MS)
+    p = {kind:"stale", icon:"⏱", title:"카메라 응답 없음", sub:"카메라가 2분 이상 신호를 보내지 않습니다."};
+  else if (d && d.alarm){
+    if (d.alarmTamper && d.moved) p = {kind:"moved", icon:"📐", title:"카메라 위치 변경 의심", sub:"카메라 위치를 확인하세요."};
+    else if (d.alarmTamper) p = {kind:"cover", icon:"📵", title:"카메라 가림 의심", sub:"렌즈가 가려졌는지 확인하세요."};
+    else p = {kind:"obstacle", icon:"🚨", title:"방화셔터 아래 적치물 감지!", sub:"현장을 확인하고 물건을 치워주세요."};
   }
-  if (p && now < otaUntil && (p.key === "offline" || p.key === "stale")) return null;
+  if (p && now < st.otaUntil && (p.kind === "offline" || p.kind === "stale")) return null;
+  if (p){
+    p.cam = id; p.key = id + ":" + p.kind;
+    p.text = p.icon + " [" + camName(id) + "] " + p.title;
+  }
   return p;
+}
+
+function getProblems(){
+  const now = Date.now();
+  if (serverDownSince && now - serverDownSince > SERVER_DOWN_MS)
+    return [{kind:"server", key:"server", icon:"🌐", title:"서버 연결 끊김", text:"🌐 서버 연결 끊김", sub:"인터넷(와이파이) 연결을 확인하세요."}];
+  const list = [];
+  CAMS.forEach(c => { const p = camProblem(c.id); if (p) list.push(p); });
+  const rank = {obstacle:0, moved:1, cover:1, offline:2, stale:2};
+  list.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  return list;
 }
 
 // 첫 화면의 큰 상태 카드
@@ -422,11 +442,11 @@ function setCard(cls, icon, title, sub){
   $("stSub").textContent = sub;
 }
 function renderStatus(p){
-  if (p && (p.key === "server" || p.key === "offline" || p.key === "stale")){
-    setCard("warn", "📴", p.text.replace(/^\S+\s/, ""), p.sub);
+  if (p && (p.kind === "server" || p.kind === "offline" || p.kind === "stale")){
+    setCard("warn", "📴", p.title, p.sub);
     return;
   }
-  const d = lastStatus;
+  const d = S[cur].status;
   if (!d){ setCard("wait", "⏳", "상태 확인 중", "카메라 신호를 기다리는 중입니다"); return; }
   if (d.monitor === false){ setCard("warn", "⏸", "감시 중지 중", "약 " + d.resumeMin + "분 후 자동으로 재개됩니다"); return; }
   const need = d.need || 6;
@@ -439,40 +459,56 @@ function renderStatus(p){
   else setCard("ok", "✅", "정상", "방화셔터 아래에 물건이 없습니다");
 }
 
-function evaluateAlarm(){
-  const p = getProblem();
-  const banner = $("alarmBanner");
-  const newKey = p ? p.key : null;
-
-  if (newKey !== currentKey){
-    if (newKey){
-      log("⚠ 경보: " + p.text);
-      if (newKey === "obstacle" || newKey === "moved" || newKey === "cover"){
-        if (viewMode !== "live") setView("live");      // 경보가 나면 기준 사진이 아니라 지금 사진을 보여줌
-        else send({cmd:"photo"}, true);
-      }
-    } else if (currentKey){
-      log("✅ 경보 해제 — 정상으로 돌아왔습니다.");
-    }
-    currentKey = newKey;
-    if (!newKey) ackKey = null;
+function onNewProblem(p){
+  if (!p.cam || !/^(obstacle|moved|cover)$/.test(p.kind)) return;
+  if (p.cam !== cur){
+    if (!dirty) selectCam(p.cam, true);   // 다른 카메라에서 경보가 나면 그 카메라 화면으로 (영역 편집 중이면 제외)
+    return;
   }
+  if (viewMode !== "live") setView("live");      // 경보가 나면 기준 사진이 아니라 지금 사진을 보여줌
+  else send({cmd:"photo"}, true);
+}
 
-  renderStatus(p);
+function evaluateAlarm(){
+  const list = getProblems();
+  const banner = $("alarmBanner");
+  const keys = list.map(p => p.key);
 
-  if (!p || alarmOff){
+  const added = list.filter(p => !currentKeys.includes(p.key));
+  const removed = prevList.filter(p => !keys.includes(p.key));
+  currentKeys = keys;       // 상태를 먼저 갱신해야 아래에서 화면이 전환될 때 같은 경보를 두 번 기록하지 않음
+  prevList = list;
+  added.forEach(p => {
+    sinceMap[p.key] = new Date().toLocaleTimeString("ko-KR", {hour12:false});
+    log("⚠ 경보: " + p.text);
+  });
+  removed.forEach(p => {
+    ackSet.delete(p.key);
+    delete sinceMap[p.key];
+    log("✅ 경보 해제 — " + p.text);
+  });
+  added.forEach(onNewProblem);
+  updateDots();
+  renderCamTabs();
+
+  renderStatus(list.find(p => p.kind === "server" || (p.cam === cur && (p.kind === "offline" || p.kind === "stale"))) || null);
+
+  if (!list.length || alarmOff){
     banner.style.display = "none";
+    shownKey = null;
     sirenOff();
     return;
   }
 
+  const pick = list.find(p => !ackSet.has(p.key)) || list[0];
+  shownKey = pick.key;
   banner.style.display = "block";
-  $("alarmText").textContent = p.text;
-  const since = new Date().toLocaleTimeString("ko-KR", {hour12:false});
-  if (!banner.dataset.key || banner.dataset.key !== p.key){ banner.dataset.key = p.key; banner.dataset.since = since; }
-  $("alarmSub").textContent = p.sub + " (발생 " + banner.dataset.since + ")";
+  $("alarmText").textContent = pick.text;
+  let sub = pick.sub + " (발생 " + (sinceMap[pick.key] || "") + ")";
+  if (list.length > 1) sub += " · 외 " + (list.length - 1) + "건";
+  $("alarmSub").textContent = sub;
 
-  if (ackKey === p.key){
+  if (ackSet.has(pick.key)){
     banner.className = "acked";
     $("ackBtn").style.display = "none";
     $("alarmSub").textContent += " · 확인됨, 해결될 때까지 표시";
@@ -485,8 +521,8 @@ function evaluateAlarm(){
 }
 
 function ackAlarm(){
-  if (!currentKey) return;
-  ackKey = currentKey;
+  if (!shownKey) return;
+  ackSet.add(shownKey);
   sirenOff();
   log("🔕 경보 확인 (소리 끔)");
   evaluateAlarm();
@@ -524,8 +560,11 @@ function doConnect(){
     $("tabbar").style.display = "flex";
     $("loginMsg").innerText = "";
     setConn(true);
-    client.subscribe([T + "/status", T + "/photo", T + "/event", T + "/online", T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none"]);
-    send({cmd: "hello"});
+    const subs = [];
+    CAMS.forEach(c => ["status", "event", "online"].forEach(k => subs.push(BASE + c.id + "/" + k)));
+    subs.push(T + "/photo", T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none");
+    client.subscribe(subs);
+    CAMS.forEach(c => sendTo(c.id, {cmd: "hello"}, true));
     send({cmd: "photo"});
     if (viewMode !== "live") send({cmd: "baseimg", which: viewMode});
     log("서버에 연결했습니다.");
@@ -559,17 +598,18 @@ function logout(){
   sirenOff();
 }
 
-function send(obj, quiet){
+function sendTo(id, obj, quiet){
   if (!client || !client.connected){ if (!quiet) log("⚠ 서버에 연결되지 않았습니다."); return false; }
-  client.publish(T + "/cmd", JSON.stringify(obj));
+  client.publish(BASE + id + "/cmd", JSON.stringify(obj));
   return true;
 }
+function send(obj, quiet){ return sendTo(cur, obj, quiet); }
 
 // 화면으로 돌아오면 화면 켜짐 유지 다시 요청 + 최신 상태 요청
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible"){
     if (monitoring) keepAwake();
-    if (client && client.connected) send({cmd: "hello"}, true);
+    if (client && client.connected) CAMS.forEach(c => sendTo(c.id, {cmd: "hello"}, true));
   }
 });
 
@@ -578,7 +618,8 @@ let viewMode = "temp";                       // 첫 화면은 현재 기준(임�
 const baseUrl = {temp: null, user: null};
 function baseLabel(k){
   if (k === "user") return "📌 내가 저장한 기본 이미지";
-  const ago = lastStatus && typeof lastStatus.tmpAgo === "number" ? lastStatus.tmpAgo : -1;
+  const ls = S[cur].status;
+  const ago = ls && typeof ls.tmpAgo === "number" ? ls.tmpAgo : -1;
   if (ago < 0) return "🔁 현재 기준 사진 (저장된 기준, AI 임시 갱신 없음)";
   const m = Math.floor(ago / 60);
   return "🔁 현재 기준(임시) 사진 · " + (m < 1 ? "방금" : m + "분 전") + " 갱신";
@@ -598,10 +639,72 @@ function setView(m){
   }
 }
 
+// ===== 카메라 선택 (1호기 / 2호기) =====
+function updateDots(){
+  $("camOnline").textContent = CAMS.map(c => {
+    const o = S[c.id].online;
+    return (o === true ? "🟢" : o === false ? "🔴" : "⚪") + " " + c.name;
+  }).join("  ");
+}
+function renderCamTabs(){
+  const box = $("camTabs");
+  box.textContent = "";
+  CAMS.forEach(c => {
+    const st = S[c.id];
+    const b = document.createElement("button");
+    b.className = "mode" + (c.id === cur ? " active" : "");
+    const dot = st.online === true ? "🟢" : st.online === false ? "🔴" : "⚪";
+    const warn = currentKeys.some(k => k.indexOf(c.id + ":") === 0) ? " 🚨" : "";
+    b.textContent = c.name + " " + dot + warn;
+    b.onclick = () => selectCam(c.id);
+    box.appendChild(b);
+  });
+}
+function selectCam(id, live){
+  if (!S[id]) return;
+  if (id === cur && !live) return;
+  if (id !== cur){
+    const old = T;
+    const ok = client && client.connected;
+    if (ok){ try{ client.unsubscribe([old + "/photo", old + "/log", old + "/baseimg/temp", old + "/baseimg/user", old + "/baseimg/none"]); }catch(e){} }
+    cur = id; T = BASE + cur;
+    try{ localStorage.setItem("fd_cam", cur); }catch(e){}
+    if (ok){ client.subscribe([T + "/photo", T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none"]); }
+
+    // 이전 카메라 화면 정리
+    if (lastPhotoUrl){ URL.revokeObjectURL(lastPhotoUrl); lastPhotoUrl = null; }
+    ["temp", "user"].forEach(k => { if (baseUrl[k]){ URL.revokeObjectURL(baseUrl[k]); baseUrl[k] = null; } });
+    img.removeAttribute("src");
+    $("photoInfo").innerText = "사진을 받는 중...";
+    $("savedLog").textContent = "아직 받은 기록이 없습니다.";
+    $("fwVer").textContent = "펌웨어 버전: 확인 중";
+    ["mChanged", "mStruct", "mOutside", "mAi"].forEach(i => { $(i).innerText = "-"; });
+    $("aiLine").textContent = "최근 AI 판정: -";
+    pts = []; saved = []; dirty = false; sel = -1; drag = null;
+    if (addMode){ addMode = false; $("addBtn").classList.remove("active"); }
+    sliderTouched = false;
+    if (checkWait){ checkWait = false; clearTimeout(checkTimer); $("chkBtn").disabled = false; $("chkBtn").textContent = "🔄 현재 상태 확인"; }
+    $("swMonitor").disabled = true; $("swSaver").disabled = true;
+    if (S[cur].status) showStatus(S[cur].status);
+    draw();
+    log("📷 " + camName(cur) + " 화면으로 전환");
+  }
+  if (live) viewMode = "live";
+  setView(viewMode);                 // 선택한 카메라에 사진/기준 사진 요청
+  send({cmd: "hello"}, true);
+  renderCamTabs();
+  evaluateAlarm();
+}
+
 // ===== 받은 메시지 처리 =====
 const dec = new TextDecoder();
 function onMessage(topic, payload){
-  if (topic === T + "/photo"){
+  const m = topic.match(/^firedoor\/(cam\d+)\/(.+)$/);
+  if (!m || !S[m[1]]) return;
+  const id = m[1], kind = m[2];
+
+  if (kind === "photo"){
+    if (id !== cur) return;
     const blob = new Blob([payload], {type: "image/jpeg"});
     if (lastPhotoUrl) URL.revokeObjectURL(lastPhotoUrl);
     lastPhotoUrl = URL.createObjectURL(blob);
@@ -612,8 +715,9 @@ function onMessage(topic, payload){
     }
     return;
   }
-  if (topic === T + "/baseimg/temp" || topic === T + "/baseimg/user"){
-    const k = topic.endsWith("/temp") ? "temp" : "user";
+  if (kind === "baseimg/temp" || kind === "baseimg/user"){
+    if (id !== cur) return;
+    const k = kind.endsWith("/temp") ? "temp" : "user";
     const blob = new Blob([payload], {type: "image/jpeg"});
     if (baseUrl[k]) URL.revokeObjectURL(baseUrl[k]);
     baseUrl[k] = URL.createObjectURL(blob);
@@ -624,7 +728,8 @@ function onMessage(topic, payload){
     return;
   }
   const text = dec.decode(payload);
-  if (topic === T + "/baseimg/none"){
+  if (kind === "baseimg/none"){
+    if (id !== cur) return;
     const k = (text === "user") ? "user" : "temp";
     if (viewMode === k){
       img.removeAttribute("src");
@@ -634,34 +739,37 @@ function onMessage(topic, payload){
     }
     return;
   }
-  if (topic === T + "/online"){
-    camOnline = (text === "1");
-    $("camOnline").textContent = camOnline ? "🟢 카메라 온라인" : "🔴 카메라 오프라인";
-    if (camOnline) lastStatusTime = Date.now();
+  if (kind === "online"){
+    S[id].online = (text === "1");
+    if (S[id].online) S[id].statusTime = Date.now();
+    updateDots();
     evaluateAlarm();
     return;
   }
-  if (topic === T + "/event"){
+  if (kind === "event"){
     let msg = text;
     try{ msg = JSON.parse(text).msg; }catch(e){}
-    log(msg);
-    if (viewMode !== "live" && /임시 기준으로 갱신|기준 이미지 저장 완료|기준 이미지를 자동 갱신/.test(msg)){
+    log("[" + camName(id) + "] " + msg);
+    if (id === cur && viewMode !== "live" && /임시 기준으로 갱신|기준 이미지 저장 완료|기준 이미지를 자동 갱신/.test(msg)){
       send({cmd: "baseimg", which: viewMode}, true);
     }
     return;
   }
-  if (topic === T + "/log"){
+  if (kind === "log"){
+    if (id !== cur) return;
     $("savedLog").textContent = text || "저장된 기록이 없습니다.";
     return;
   }
-  if (topic === T + "/status"){
+  if (kind === "status"){
     try{
       const d = JSON.parse(text);
-      lastStatus = d;
-      lastStatusTime = Date.now();
-      showStatus(d);
+      S[id].status = d;
+      S[id].statusTime = Date.now();
+      if (id === cur){
+        showStatus(d);
+        if (checkWait) finishCheck(true);
+      }
       evaluateAlarm();
-      if (checkWait) finishCheck(true);
     }catch(e){}
   }
 }
@@ -741,7 +849,7 @@ function applySettings(){
   }
 }
 function clearSavedLog(){
-  if (camOnline !== true){ alert("카메라가 온라인일 때 지울 수 있습니다."); return; }
+  if (S[cur].online !== true){ alert("카메라가 온라인일 때 지울 수 있습니다."); return; }
   if (confirm("저장 기록을 모두 지울까요?\n모든 기기에서 지워지며 되돌릴 수 없습니다.")) send({cmd: "logclear"});
 }
 
@@ -760,19 +868,19 @@ $("swMonitor").addEventListener("click", () => {
 $("swSaver").addEventListener("click", () => send({cmd: "saver", on: !saverOn}));
 
 $("otaBtn").addEventListener("click", () => {
-  if (camOnline !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
+  if (S[cur].online !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
   if (!confirm("펌웨어를 업데이트할까요?\n\n- 새 펌웨어 파일을 카메라가 직접 받습니다 (LTE 데이터 약 1.3MB)\n- 1~2분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
   if (send({cmd: "ota"})){
-    otaUntil = Date.now() + 240000;
+    S[cur].otaUntil = Date.now() + 240000;
     log("⬆ 펌웨어 업데이트 요청 (1~2분 걸리며 카메라가 잠시 꺼집니다)");
   }
 });
 
 $("rebootBtn").addEventListener("click", () => {
-  if (camOnline !== true){ alert("카메라가 온라인일 때만 재부팅할 수 있습니다."); return; }
+  if (S[cur].online !== true){ alert("카메라가 온라인일 때만 재부팅할 수 있습니다."); return; }
   if (!confirm("카메라를 재부팅할까요?\n\n- 약 30초~1분 동안 카메라가 꺼집니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
   if (send({cmd: "reboot"})){
-    otaUntil = Date.now() + 180000;   // 재부팅 중에는 '연결 끊김' 경보를 내지 않음
+    S[cur].otaUntil = Date.now() + 180000;   // 재부팅 중에는 '연결 끊김' 경보를 내지 않음
     log("🔄 카메라 재부팅 요청 (1분 정도 걸립니다)");
   }
 });
@@ -957,6 +1065,9 @@ img.onload = draw;
 applyFlip();
 goPage("home");
 draw();
+
+renderCamTabs();
+updateDots();
 
 // ===== 저장된 계정으로 자동 접속 =====
 try{
