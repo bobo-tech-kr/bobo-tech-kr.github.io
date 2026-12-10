@@ -132,6 +132,35 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 .ovcard.wait .ovstat{color:#ddd}
 .ovhint{font-size:12px;color:#fff;text-shadow:0 1px 3px #000}
 .ovmeta{font-size:11px;color:#d0ccc2;text-shadow:0 1px 3px #000;margin-top:2px}
+.ovcard{--hud:#00ff55}
+.ovcard.warn{--hud:#ffc857}
+.ovcard.bad{--hud:#ff4d4d}
+.ovcard.wait{--hud:#888}
+.ovhud{position:absolute;inset:6px;pointer-events:none;opacity:.85;background:
+ linear-gradient(var(--hud),var(--hud)) left top/18px 2px no-repeat,linear-gradient(var(--hud),var(--hud)) left top/2px 18px no-repeat,
+ linear-gradient(var(--hud),var(--hud)) right top/18px 2px no-repeat,linear-gradient(var(--hud),var(--hud)) right top/2px 18px no-repeat,
+ linear-gradient(var(--hud),var(--hud)) left bottom/18px 2px no-repeat,linear-gradient(var(--hud),var(--hud)) left bottom/2px 18px no-repeat,
+ linear-gradient(var(--hud),var(--hud)) right bottom/18px 2px no-repeat,linear-gradient(var(--hud),var(--hud)) right bottom/2px 18px no-repeat}
+.pulse{display:inline-block;width:10px;height:10px;border-radius:50%;background:#00ff55;vertical-align:middle;animation:pulse 1.6s infinite}
+.pulse.amber{background:#ffc857;animation:pulseA .8s infinite}
+.pulse.red{background:#ff4d4d;animation:pulseR .8s infinite}
+.pulse.gray{background:#777;animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(0,255,85,.7)}70%,100%{box-shadow:0 0 0 9px rgba(0,255,85,0)}}
+@keyframes pulseA{0%{box-shadow:0 0 0 0 rgba(255,200,87,.8)}70%,100%{box-shadow:0 0 0 9px rgba(255,200,87,0)}}
+@keyframes pulseR{0%{box-shadow:0 0 0 0 rgba(255,77,77,.8)}70%,100%{box-shadow:0 0 0 9px rgba(255,77,77,0)}}
+#ovState{display:inline;margin:0 4px 0 2px;font-size:16px;vertical-align:middle}
+.aiflow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:#8c887e;margin:8px 0 0}
+.aiflow .st{padding:2px 8px;border-radius:10px;background:#1e1e1e;border:1px solid #333}
+.aiflow .st.on{background:#0f3a1e;border-color:#1f9d55;color:#fff}
+.aiflow .st.on.amber{background:#3a2b08;border-color:#c99a2a}
+.aiflow .st.on.red{background:#4a1111;border-color:#c62828}
+.ovtop{align-items:flex-start}
+.ovbadge{display:inline-flex;align-items:center;gap:6px;margin-top:4px;padding:2px 9px;border-radius:11px;font-size:12px;font-weight:bold;color:#fff;background:rgba(0,0,0,.6);border:1px solid var(--hud);text-shadow:none}
+.ovai{font-size:12px;color:#fff;text-shadow:0 0 4px #000,0 1px 3px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.compact .ovai,.compact .ovhint{display:none}
+.compact .ovbadge{font-size:11px;padding:1px 7px}
+.gauge{display:inline-block;width:54px;height:7px;border-radius:4px;background:rgba(255,255,255,.25);vertical-align:middle;overflow:hidden;margin:0 4px}
+.gauge i{display:block;height:100%;background:#00ff55}
 </style>
 </head>
 <body>
@@ -171,7 +200,11 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 
   <section class="pg" id="pg-ov">
     <div class="panel" id="ovTop">
-      <div class="row"><div><h3>📊 전체 현황</h3> <span id="ovSummary" class="hint">-</span></div><button class="blue small" onclick="refreshAll()">📷 전체 새로고침</button></div>
+      <div class="row">
+        <div><span class="pulse" id="ovPulse"></span> <h3 id="ovState">AI 적치물 감시 중</h3> <span id="ovSummary" class="hint">-</span></div>
+        <button class="blue small" onclick="refreshAll()">📷 전체 새로고침</button>
+      </div>
+      <div class="aiflow"><span class="st" id="ovS1">① 1초마다 화면 변화 분석</span>→<span class="st" id="ovS2">② 의심되면 AI가 사진 판정</span>→<span class="st" id="ovS3">③ 적치물이면 경보</span></div>
     </div>
     <div id="ovGrid"></div>
   </section>
@@ -512,24 +545,41 @@ function mk(tag, cls, text){
   if (text !== undefined) e.textContent = text;
   return e;
 }
-// 감지 영역(가는 초록 선)을 카드 사진 위에 그림
+// 감지 영역(가는 초록 선) + AI 분석 중임을 보여주는 스캔 효과
 let ovPolys = [];
-function drawOvPolys(w){
-  const h = Math.round(w * 3 / 4);
+function drawOvFrame(){
+  if (curPage !== "ov" || document.hidden) return;
+  const t = Date.now();
   ovPolys.forEach(o => {
-    const cv = o.cv;
-    cv.width = w; cv.height = h;
-    const sc = w / 320;
-    const c = cv.getContext("2d");
+    const cv = o.cv, w = cv.width, h = cv.height;
+    if (!w) return;
+    const sc = w / 320, c = cv.getContext("2d");
+    const path = () => {
+      c.beginPath();
+      o.poly.forEach((q, i) => { const x = q[0] * sc, y = q[1] * sc; if (i === 0) c.moveTo(x, y); else c.lineTo(x, y); });
+      c.closePath();
+    };
     c.clearRect(0, 0, w, h);
-    c.beginPath();
-    o.poly.forEach((q, i) => { const x = q[0] * sc, y = q[1] * sc; if (i === 0) c.moveTo(x, y); else c.lineTo(x, y); });
-    c.closePath();
-    c.strokeStyle = "#00ff55";
+    if (o.mode === "scan" || o.mode === "check"){
+      const col = o.mode === "check" ? "255,200,0" : "0,255,85";
+      const period = o.mode === "check" ? 1100 : 3200;
+      const bw = Math.max(40, w * 0.12);
+      const pos = ((t % period) / period) * (w + bw * 2) - bw;
+      path(); c.save(); c.clip();
+      c.fillStyle = "rgba(" + col + ",.07)"; c.fillRect(0, 0, w, h);
+      const g = c.createLinearGradient(pos - bw, 0, pos + bw, 0);
+      g.addColorStop(0, "rgba(" + col + ",0)"); g.addColorStop(0.5, "rgba(" + col + ",.38)"); g.addColorStop(1, "rgba(" + col + ",0)");
+      c.fillStyle = g; c.fillRect(pos - bw, 0, bw * 2, h);
+      c.restore();
+    }
+    path();
+    c.strokeStyle = o.mode === "alarm" ? "#ff4d4d" : o.mode === "off" ? "#7a9a80" : o.mode === "check" ? "#ffc857" : "#00ff55";
     c.lineWidth = 1.2;
     c.stroke();
   });
 }
+setInterval(drawOvFrame, 70);
+
 // 화면 크기에 맞춰 열 수와 사진 크기를 계산해 빈 공간 없이 채움
 function layoutOverview(grid, n){
   const gap = 8, chrome = 14;
@@ -545,26 +595,50 @@ function layoutOverview(grid, n){
     const w = Math.min(cw, ch * 4 / 3);
     if (w > 0 && (!best || w > best.w + 1)) best = {k, w};
   }
-  if (!best || best.w < 150){          // 카메라가 많아 한 화면에 안 들어가면 너비 기준으로 배치하고 스크롤
-    const k = Math.max(1, Math.min(n, Math.floor(W / 260)));
+  if (!best || best.w < 260){          // 한 화면에 넣으면 사진이 너무 작아지면 너비 기준으로 배치하고 스크롤
+    const k = Math.max(1, Math.min(n, Math.floor(W / 300)));
     best = {k, w: (W - gap * (k - 1)) / k - chrome};
   }
   grid.style.gridTemplateColumns = "repeat(" + best.k + ",minmax(0,1fr))";
-  const bw = Math.floor(best.w);
+  const bw = Math.floor(best.w), bh = Math.round(bw * 3 / 4);
+  grid.classList.toggle("compact", bw < 330);
   grid.querySelectorAll(".ovimg").forEach(b => { b.style.width = bw + "px"; });
-  drawOvPolys(bw);
+  ovPolys.forEach(o => { o.cv.width = bw; o.cv.height = bh; });
+  drawOvFrame();
 }
+
+const AIJ = {CLEAR: "이상 없음", BLOCKED: "적치물 있음", PERSON: "사람 통과 (무시)", UNCERTAIN: "판단 불확실", ERROR: "AI 연결 오류"};
+
+// 카메라별 AI 감시 단계: [배지 색, 배지 글, 영역 효과]
+function aiStage(id){
+  const st = S[id], d = st.status, p = camProblem(id);
+  if (p && (p.kind === "offline" || p.kind === "stale")) return ["gray", "📴 감시 불가 (연결 안 됨)", "off"];
+  if (st.online === false) return ["gray", "📴 감시 불가 (연결 안 됨)", "off"];
+  if (!d) return ["gray", "⏳ 신호 대기 중", "off"];
+  if (d.monitor === false) return ["gray", "⏸ 감시 중지 중", "off"];
+  if (d.alarm && d.alarmTamper) return ["red", d.moved ? "📐 카메라 위치 변경 의심" : "📵 카메라 가림 의심", "alarm"];
+  if (d.alarm) return ["red", "🚨 AI가 적치물 확인", "alarm"];
+  if (d.checking) return ["amber", "🤖 AI가 사진 판단 중…", "check"];
+  if (d.lighting) return ["amber", "💡 조명 변화 분석 중", "scan"];
+  if (d.pending > 0 && !d.hold) return ["amber", "👁 변화 감지 · AI 확인 준비", "scan"];
+  if (d.hold) return ["green", "🤖 AI 확인 완료 · 이상 없음", "scan"];
+  return ["green", "🤖 AI 감시 중", "scan"];
+}
+
 function renderOverview(){
   if (curPage !== "ov") return;
   const grid = $("ovGrid");
   grid.textContent = "";
   ovPolys = [];
-  let nOk = 0, nAlarm = 0, nOff = 0;
+  let nOk = 0, nAlarm = 0, nOff = 0, anyOn = false, anyCheck = false, anyAlarm = false;
   CAMS.forEach(c => {
-    const st = S[c.id], d = st.status, r = stateOf(c.id);
+    const st = S[c.id], d = st.status, r = stateOf(c.id), g = aiStage(c.id);
     if (r[0] === "bad" || (d && d.alarm)) nAlarm++;
     else if (st.online !== true) nOff++;
     else nOk++;
+    if (g[2] !== "off") anyOn = true;
+    if (d && (d.checking || (d.pending > 0 && !d.alarm))) anyCheck = true;
+    if (d && d.alarm && !d.alarmTamper) anyAlarm = true;
 
     const dot = st.online === true ? "🟢" : st.online === false ? "🔴" : "⚪";
     const card = mk("div", "ovcard " + r[0]);
@@ -583,11 +657,19 @@ function renderOverview(){
       cv.className = "ovpoly";
       cv.style.transform = flipped ? "rotate(180deg)" : "none";
       box.appendChild(cv);
-      ovPolys.push({cv, poly: d.poly});
+      ovPolys.push({cv, poly: d.poly, mode: g[2]});
     }
+    box.appendChild(mk("div", "ovhud"));
 
     const top = mk("div", "ovtop");
-    top.appendChild(mk("span", "ovname", c.name + " " + dot));
+    const left = mk("div", "");
+    left.appendChild(mk("div", "ovname", c.name + " " + dot));
+    const badge = mk("div", "ovbadge");
+    const pdot = mk("span", "pulse " + (g[0] === "green" ? "" : g[0]));
+    badge.appendChild(pdot);
+    badge.appendChild(document.createTextNode(g[1]));
+    left.appendChild(badge);
+    top.appendChild(left);
     const right = mk("span", "");
     right.appendChild(mk("span", "ovsig", st.online === false ? "오프라인" : "신호 " + agoText(st.statusTime)));
     const rb = mk("button", "ovref", "📷");
@@ -599,19 +681,44 @@ function renderOverview(){
 
     const bot = mk("div", "ovbot");
     bot.appendChild(mk("div", "ovstat", r[1] + " " + r[2]));
-    if (r[0] !== "ok") bot.appendChild(mk("div", "ovhint", r[3]));
-    let meta = "사진 " + (st.photoTime ? agoText(st.photoTime) : "-");
-    if (d) meta += " · 변화 " + Number(d.changed).toFixed(1) + "% · AI " + (d.ai || "-");
-    meta += " · 눌러서 자세히 ›";
-    bot.appendChild(mk("div", "ovmeta", meta));
+    if (r[0] !== "ok" && g[2] !== "check") bot.appendChild(mk("div", "ovhint", r[3]));
+    let ai;
+    if (d && d.ai && AIJ[d.ai]) ai = "🤖 AI 판정: " + AIJ[d.ai] + (d.aiReason ? " — " + fixColorWord(d.aiReason) : "");
+    else ai = "🤖 AI 대기 중 · 변화가 생기면 사진을 보고 판정합니다";
+    const aiLine = mk("div", "ovai", ai);
+    aiLine.title = ai;
+    bot.appendChild(aiLine);
+
+    const meta = mk("div", "ovmeta");
+    meta.appendChild(document.createTextNode("변화"));
+    if (d){
+      const gg = mk("span", "gauge");
+      const fill = document.createElement("i");
+      const ratio = d.ratioTh > 0 ? Math.max(0, Math.min(1, Number(d.changed) / Number(d.ratioTh))) : 0;
+      fill.style.width = Math.round(ratio * 100) + "%";
+      fill.style.background = ratio >= 1 ? "#ff4d4d" : ratio >= 0.5 ? "#ffc857" : "#00ff55";
+      gg.appendChild(fill);
+      meta.appendChild(gg);
+      meta.appendChild(document.createTextNode(Number(d.changed).toFixed(1) + "% / 기준 " + Number(d.ratioTh).toFixed(1) + "%"));
+    } else meta.appendChild(document.createTextNode(" -"));
+    meta.appendChild(document.createTextNode(" · 사진 " + (st.photoTime ? agoText(st.photoTime) : "-") + " · 눌러서 자세히 ›"));
+    bot.appendChild(meta);
     box.appendChild(bot);
 
     box.onclick = () => openCam(c.id);
     card.appendChild(box);
     grid.appendChild(card);
   });
+
+  // 상단: 전체 AI 감시 상태와 처리 단계
+  const allOff = nOff === CAMS.length || !anyOn;
+  $("ovState").textContent = allOff ? "AI 감시 중단 (카메라 연결 확인)" : nAlarm > 0 ? "AI가 적치물을 감지했습니다" : "AI 적치물 감시 중";
+  $("ovPulse").className = "pulse" + (allOff ? " gray" : nAlarm > 0 ? " red" : "");
+  $("ovS1").className = "st" + (anyOn ? " on" : "");
+  $("ovS2").className = "st" + (anyCheck ? " on amber" : "");
+  $("ovS3").className = "st" + (anyAlarm ? " on red" : "");
+  $("ovSummary").textContent = "카메라 " + CAMS.length + "대 · 정상 " + nOk + " · 경보 " + nAlarm + " · 연결 안 됨 " + nOff;
   layoutOverview(grid, CAMS.length);
-  $("ovSummary").textContent = "전체 " + CAMS.length + "대 · 정상 " + nOk + " · 경보 " + nAlarm + " · 연결 안 됨 " + nOff;
 }
 function refreshAll(){
   if (!client || !client.connected){ log("⚠ 서버에 연결되지 않았습니다."); return; }
