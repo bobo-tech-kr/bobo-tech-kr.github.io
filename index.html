@@ -240,6 +240,11 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
           </div>
           <p id="aiLine" class="hint" style="margin:10px 0 0">최근 AI 판정: -</p>
         </div>
+        <div class="panel" id="pAiSeen" style="display:none">
+          <h3 style="margin:0 0 8px">🔍 AI가 실제로 본 사진</h3>
+          <img id="aiSeenImg" alt="" style="width:100%;border-radius:8px;display:block">
+          <p id="aiSeenInfo" class="hint" style="margin:8px 0 0"></p>
+        </div>
         <div class="panel" id="pRecent">
           <div class="row"><h3 style="margin:0">최근 알림</h3><a href="#" id="toLog" style="color:#ff9a4d;font-size:13px">전체 보기</a></div>
           <div id="recent"></div>
@@ -1010,6 +1015,8 @@ function selectCam(id, live){
     $("fwVer").textContent = "펌웨어 버전: 확인 중";
     ["mChanged", "mStruct", "mOutside", "mAi"].forEach(i => { $(i).innerText = "-"; });
     $("aiLine").textContent = "최근 AI 판정: -";
+    if (aiSeenUrl){ URL.revokeObjectURL(aiSeenUrl); aiSeenUrl = null; }
+    $("aiSeenImg").removeAttribute("src"); $("pAiSeen").style.display = "none";
     pts = []; saved = []; dirty = false; sel = -1; drag = null;
     if (addMode){ addMode = false; $("addBtn").classList.remove("active"); }
     sliderTouched = false;
@@ -1028,6 +1035,7 @@ function selectCam(id, live){
 
 // ===== 받은 메시지 처리 =====
 const dec = new TextDecoder();
+let aiSeenUrl = null;
 function onMessage(topic, payload){
   const m = topic.match(/^firedoor\/(cam\d+)\/(.+)$/);
   if (!m || !S[m[1]]) return;
@@ -1046,6 +1054,17 @@ function onMessage(topic, payload){
       $("photoInfo").innerText = "사진 시각: " + new Date().toLocaleTimeString("ko-KR", {hour12:false}) +
                                  " (" + Math.round(payload.length / 1024) + "KB)";
     }
+    return;
+  }
+  if (kind === "baseimg/ai"){
+    if (id !== cur) return;
+    const blob = new Blob([payload], {type: "image/jpeg"});
+    if (aiSeenUrl) URL.revokeObjectURL(aiSeenUrl);
+    aiSeenUrl = URL.createObjectURL(blob);
+    $("aiSeenImg").src = aiSeenUrl;
+    $("aiSeenInfo").textContent = "카메라가 마지막 AI 판정 때 Claude에게 보낸 사진입니다 (" + Math.round(payload.length / 1024) + "KB, 받은 시각 " +
+      new Date().toLocaleTimeString("ko-KR", {hour12:false}) + ")";
+    $("pAiSeen").style.display = "block";
     return;
   }
   if (kind === "baseimg/temp" || kind === "baseimg/user"){
