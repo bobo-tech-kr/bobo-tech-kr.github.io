@@ -109,18 +109,24 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 }
 #camTabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 #camTabs button{padding:9px 16px;font-size:15px}
-#ovGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
-.ovcard{background:#141414;border:2px solid #262626;border-radius:12px;padding:12px}
+#ovGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+#ovTop{padding:8px 12px;margin-bottom:8px}
+#ovTop h3{display:inline;margin:0;font-size:15px}
+.ovcard{background:#141414;border:2px solid #262626;border-radius:10px;padding:8px;min-width:0;display:flex;flex-direction:column}
+.ovcard h3{margin:0;font-size:15px}
 .ovcard.ok{border-color:#1f6b3b}
 .ovcard.warn{border-color:#7a5a12}
 .ovcard.bad{border-color:#c62828;box-shadow:0 0 0 2px rgba(198,40,40,.35)}
-.ovimg{position:relative;width:100%;aspect-ratio:4/3;background:#000;overflow:hidden;border-radius:8px;margin:8px 0;display:flex;align-items:center;justify-content:center;color:#777;font-size:13px}
+.ovimg{position:relative;width:100%;aspect-ratio:4/3;background:#000;overflow:hidden;border-radius:8px;margin:6px 0;display:flex;align-items:center;justify-content:center;color:#777;font-size:12px;text-align:center;cursor:pointer}
 .ovimg img{width:100%;height:100%;object-fit:fill;display:block}
-.ovstat{font-size:18px;font-weight:bold;margin:4px 0}
+.ovstat{font-size:15px;font-weight:bold;margin:2px 0}
 .ovcard.ok .ovstat{color:#6ee79a}
 .ovcard.warn .ovstat{color:#ffc857}
 .ovcard.bad .ovstat{color:#ff7b7b}
-.ovmeta{font-size:12px;color:#9a968c;line-height:1.6;margin:4px 0 8px}
+.ovmeta{font-size:11px;color:#9a968c;line-height:1.5;margin:2px 0 6px}
+.ovhint{font-size:12px;color:#bdb8ae;margin:0 0 2px}
+.ovbtns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:auto}
+.ovbtns button{padding:7px 4px;font-size:12px}
 </style>
 </head>
 <body>
@@ -159,9 +165,8 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
   <div id="camTabs"></div>
 
   <section class="pg" id="pg-ov">
-    <div class="panel">
-      <div class="row"><h3 style="margin:0">📊 전체 현황</h3><button class="blue small" onclick="refreshAll()">📷 전체 사진 새로고침</button></div>
-      <p id="ovSummary" class="hint" style="margin:8px 0 0">-</p>
+    <div class="panel" id="ovTop">
+      <div class="row"><div><h3>📊 전체 현황</h3> <span id="ovSummary" class="hint">-</span></div><button class="blue small" onclick="refreshAll()">📷 전체 새로고침</button></div>
     </div>
     <div id="ovGrid"></div>
   </section>
@@ -517,7 +522,7 @@ function renderOverview(){
     const card = mk("div", "ovcard " + r[0]);
     const head = mk("div", "row");
     head.appendChild(mk("h3", "", c.name + " " + dot));
-    head.appendChild(mk("span", "lbl", st.online === true ? "온라인" : st.online === false ? "오프라인" : "확인 중"));
+    head.appendChild(mk("span", "lbl", st.online === false ? "오프라인" : "신호 " + agoText(st.statusTime)));
     card.appendChild(head);
 
     const box = mk("div", "ovimg");
@@ -528,22 +533,22 @@ function renderOverview(){
       im.style.transform = flipped ? "rotate(180deg)" : "none";
       box.appendChild(im);
     } else {
-      box.textContent = "사진 없음 · 아래 버튼으로 받기";
+      box.textContent = "사진 없음 · 새로고침을 누르세요";
     }
+    box.onclick = () => openCam(c.id);
     card.appendChild(box);
 
     card.appendChild(mk("div", "ovstat", r[1] + " " + r[2]));
-    card.appendChild(mk("div", "hint", r[3]));
-    let meta = "신호 " + agoText(st.statusTime) + " · 사진 " + (st.photoTime ? agoText(st.photoTime) + " (" + st.photoKB + "KB)" : "-");
-    if (d) meta += "\n변화 " + Number(d.changed).toFixed(1) + "% · AI " + (d.ai || "-") + (d.fw ? " · 펌웨어 " + d.fw : "");
+    if (r[0] !== "ok") card.appendChild(mk("div", "ovhint", r[3]));
+    let meta = "사진 " + (st.photoTime ? agoText(st.photoTime) : "-");
+    if (d) meta += " · 변화 " + Number(d.changed).toFixed(1) + "% · AI " + (d.ai || "-");
     const m = mk("div", "ovmeta", meta);
-    m.style.whiteSpace = "pre-line";
     card.appendChild(m);
 
-    const btns = mk("div", "btns");
-    const b1 = mk("button", "small", "📷 사진 새로고침");
+    const btns = mk("div", "ovbtns");
+    const b1 = mk("button", "", "📷 새로고침");
     b1.onclick = () => { sendTo(c.id, {cmd: "hello"}, true); sendTo(c.id, {cmd: "photo"}); };
-    const b2 = mk("button", "blue small", "🔍 자세히 보기");
+    const b2 = mk("button", "blue", "🔍 상세");
     b2.onclick = () => openCam(c.id);
     btns.appendChild(b1); btns.appendChild(b2);
     card.appendChild(btns);
