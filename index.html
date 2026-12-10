@@ -849,10 +849,13 @@ function doConnect(){
     const subs = [];
     CAMS.forEach(c => ["status", "event", "online", "photo"].forEach(k => subs.push(BASE + c.id + "/" + k)));
     subs.push(T + "/log", T + "/baseimg/temp", T + "/baseimg/user", T + "/baseimg/none");
-    client.subscribe(subs);
+    client.subscribe(subs, (err, granted) => {
+      if (err){ log("⚠ 구독 오류: " + err.message); return; }
+      (granted || []).forEach(g => { if (g.qos === 128) log("⚠ 구독이 거부됨: " + g.topic); });
+    });
     CAMS.forEach(c => sendTo(c.id, {cmd: "hello"}, true));
     CAMS.forEach(c => sendTo(c.id, {cmd: "photo"}, true));
-    if (viewMode !== "live") send({cmd: "baseimg", which: viewMode});
+    if (viewMode !== "live") requestBase(viewMode);
     log("서버에 연결했습니다.");
     goPage("ov");
     showStartOverlay();
@@ -910,6 +913,26 @@ function baseLabel(k){
   const m = Math.floor(ago / 60);
   return "🔁 현재 기준(임시) 사진 · " + (m < 1 ? "방금" : m + "분 전") + " 갱신";
 }
+// 기준 사진 요청: 4초 안에 답이 없으면 구독을 다시 걸고 한 번 더 요청, 그래도 없으면 원인 안내
+let baseTimer = null;
+function requestBase(m){
+  clearTimeout(baseTimer);
+  const camId = cur;
+  send({cmd: "baseimg", which: m}, true);
+  baseTimer = setTimeout(() => {
+    if (cur !== camId || viewMode !== m || baseUrl[m]) return;
+    log("⏳ [" + camName(camId) + "] 기준 사진 응답이 없어 다시 요청합니다");
+    try{
+      const tp = BASE + camId + "/baseimg/";
+      client.subscribe([tp + "temp", tp + "user", tp + "none"]); send({cmd: "baseimg", which: m}, true);
+    }catch(e){ send({cmd: "baseimg", which: m}, true); }
+    baseTimer = setTimeout(() => {
+      if (cur !== camId || viewMode !== m || baseUrl[m]) return;
+      $("photoInfo").innerText = "카메라가 기준 사진을 보내지 않습니다. 잠시 후 버튼을 다시 눌러 주세요. (계속되면 카메라 연결 확인)";
+      log("⚠ [" + camName(camId) + "] 기준 사진 응답 없음");
+    }, 6000);
+  }, 4000);
+}
 function setView(m){
   viewMode = m;
   const ids = {temp: "vTemp", user: "vUser", live: "vLive"};
@@ -919,9 +942,9 @@ function setView(m){
     $("photoInfo").innerText = "사진을 받는 중...";
     send({cmd: "photo"}, true);
   } else {
-    if (baseUrl[m]) img.src = baseUrl[m];
+    if (baseUrl[m]) img.src = baseUrl[m]; else img.removeAttribute("src");
     $("photoInfo").innerText = "기준 사진을 받는 중...";
-    send({cmd: "baseimg", which: m}, true);
+    requestBase(m);
   }
 }
 
@@ -1016,6 +1039,7 @@ function onMessage(topic, payload){
     const blob = new Blob([payload], {type: "image/jpeg"});
     if (baseUrl[k]) URL.revokeObjectURL(baseUrl[k]);
     baseUrl[k] = URL.createObjectURL(blob);
+    if (viewMode === k) clearTimeout(baseTimer);
     if (viewMode === k){
       img.src = baseUrl[k];
       $("photoInfo").innerText = baseLabel(k) + " (" + Math.round(payload.length / 1024) + "KB)";
@@ -1026,6 +1050,7 @@ function onMessage(topic, payload){
   if (kind === "baseimg/none"){
     if (id !== cur) return;
     const k = (text === "user") ? "user" : "temp";
+    if (viewMode === k) clearTimeout(baseTimer);
     if (viewMode === k){
       img.removeAttribute("src");
       $("photoInfo").innerText = (k === "user")
@@ -1045,6 +1070,7 @@ function onMessage(topic, payload){
     let msg = text;
     try{ msg = JSON.parse(text).msg; }catch(e){}
     log("[" + camName(id) + "] " + msg);
+    if (aiWaitCam === id && /AI 분석 중|AI 판정|감시 중지/.test(msg)){ aiWaitCam = null; clearTimeout(aiWaitTimer); }
     if (id === cur && viewMode !== "live" && /임시 기준으로 갱신|기준 이미지 저장 완료|기준 이미지를 자동 갱신/.test(msg)){
       send({cmd: "baseimg", which: viewMode}, true);
     }
@@ -1135,8 +1161,19 @@ function refreshStatus(){
   log("🔄 현재 상태 확인 중...");
   checkTimer = setTimeout(() => finishCheck(false), 8000);
 }
+let aiWaitTimer = null, aiWaitCam = null;
 function runAI(){
-  if (send({cmd: "ai"})) log("AI 판정 요청 (10초 정도 걸릴 수 있음)");
+  const camId = cur;
+  if (!send({cmd: "ai"})) return;
+  log("AI 판정 요청 (카메라 상태에 따라 최대 2분 정도 걸릴 수 있음)");
+  const btn = document.querySelector('#pg-home .apply[onclick*="runAI"]') || null;
+  aiWaitCam = camId;
+  clearTimeout(aiWaitTimer);
+  aiWaitTimer = setTimeout(() => {
+    if (aiWaitCam !== camId) return;
+    log("⚠ [" + camName(camId) + "] 카메라가 AI 요청에 응답하지 않습니다. 카메라가 바쁘거나 연결이 불안정할 수 있어요. 잠시 후 다시 눌러 주세요.");
+    aiWaitCam = null;
+  }, 150000);
 }
 function applySettings(){
   if (send({cmd: "set", th: +$("th").value, ra: +$("ra").value, red: +$("red").value})){
