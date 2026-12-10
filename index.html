@@ -332,6 +332,13 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
       <p id="fwVer" class="hint" style="margin:0 0 10px">펌웨어 버전: 확인 중</p>
       <button id="otaBtn" type="button">⬆ 펌웨어 업데이트</button>
       <button id="rebootBtn" type="button" class="danger" style="margin-left:6px">🔄 카메라 재부팅</button>
+      <div id="otaBox" style="display:none;margin-top:14px">
+        <div id="otaTitle" style="font-size:14px;line-height:1.5;margin-bottom:8px"></div>
+        <div style="height:14px;background:#262626;border-radius:7px;overflow:hidden">
+          <div id="otaBar" style="height:100%;width:0;background:#1f9d55;transition:width .4s"></div>
+        </div>
+        <div id="otaSub" class="hint" style="margin-top:6px"></div>
+      </div>
     </div>
     <div class="panel"><button onclick="logout()">로그아웃</button></div>
   </section>
@@ -1079,6 +1086,7 @@ function onMessage(topic, payload){
     try{ msg = JSON.parse(text).msg; }catch(e){}
     log("[" + camName(id) + "] " + msg);
     if (aiWaitCam === id && /AI 분석 중|AI 판정|감시 중지/.test(msg)){ aiWaitCam = null; clearTimeout(aiWaitTimer); }
+    otaTrack(id, String(msg));
     if (id === cur && viewMode !== "live" && /임시 기준으로 갱신|기준 이미지 저장 완료|기준 이미지를 자동 갱신/.test(msg)){
       send({cmd: "baseimg", which: viewMode}, true);
     }
@@ -1209,16 +1217,63 @@ $("swSaver").addEventListener("click", () => send({cmd: "saver", on: !saverOn}))
 
 $("otaBtn").addEventListener("click", () => {
   if (S[cur].online !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
-  if (!confirm("펌웨어를 업데이트할까요?\n\n- 새 펌웨어 파일을 카메라가 직접 받습니다 (LTE 데이터 약 1.3MB)\n- 1~2분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
+  if (!confirm("[" + camName(cur) + "] 펌웨어를 업데이트할까요?\n\n- 새 펌웨어 파일을 카메라가 직접 받습니다 (LTE 데이터 약 1.3MB)\n- 1~2분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
   if (send({cmd: "ota"})){
     S[cur].otaUntil = Date.now() + 240000;
     log("⬆ 펌웨어 업데이트 요청 (1~2분 걸리며 카메라가 잠시 꺼집니다)");
+    otaStart(cur);
   }
 });
 
+// 업데이트 진행 표시: 카메라는 받는 동안 서버 연결을 끊어서 실제 %는 알 수 없으므로,
+// 단계(요청 → 다운로드 → 재부팅 → 완료/실패)와 경과 시간, '예상' 진행률을 보여줌
+let otaT = null, otaTick = null;
+const OTA_EST_MS = 80000;      // AI 1 기준 다운로드 소요 시간(약 1~1.3분)
+const OTA_TIMEOUT_MS = 240000;
+function otaStart(id){
+  otaT = {cam: id, start: Date.now(), stage: 1, dlStart: 0, state: "run", msg: ""};
+  $("otaBox").style.display = "block";
+  clearInterval(otaTick);
+  otaTick = setInterval(otaRender, 500);
+  otaRender();
+}
+function otaTrack(id, msg){
+  if (!otaT || otaT.state !== "run" || otaT.cam !== id) return;
+  if (/경보 중이라 펌웨어 업데이트를 미룹니다/.test(msg)) otaT.state = "deferred";
+  else if (/펌웨어 업데이트 시작/.test(msg)){ otaT.stage = 2; otaT.dlStart = Date.now(); }
+  else if (/펌웨어 업데이트 실패/.test(msg)){ otaT.state = "fail"; otaT.msg = msg.replace(/^.*실패:\s*/, ""); }
+  else if (/업데이트할 내용이 없습니다/.test(msg)) otaT.state = "none";
+  else if (/다운로드 완료/.test(msg)) otaT.stage = 3;
+  else { const m = msg.match(/펌웨어 (\d[\w.-]*) 시작/); if (m){ otaT.state = "ok"; otaT.msg = m[1]; } }
+  otaRender();
+}
+function otaRender(){
+  const t = otaT; if (!t) return;
+  const now = Date.now(), el = Math.round((now - t.start) / 1000);
+  const name = "[" + camName(t.cam) + "] ";
+  let pct = 0, title = "", color = "#1f9d55", sub = "";
+  if (t.state === "run" && now - t.start > OTA_TIMEOUT_MS) t.state = "timeout";
+  if (t.state === "ok"){ pct = 100; title = "✅ " + name + "업데이트 완료 — 새 펌웨어 " + t.msg + " 로 시작했습니다"; sub = "총 " + el + "초"; }
+  else if (t.state === "fail"){ pct = 100; color = "#c0392b"; title = "❌ " + name + "업데이트 실패: " + t.msg; sub = "카메라는 기존 펌웨어로 계속 동작합니다. (" + el + "초 경과)"; }
+  else if (t.state === "deferred"){ pct = 100; color = "#b9770e"; title = "⏸ " + name + "경보 중이라 업데이트가 미뤄졌습니다"; sub = "경보가 풀린 뒤 다시 눌러 주세요."; }
+  else if (t.state === "none"){ pct = 100; color = "#555"; title = "ℹ " + name + "업데이트할 내용이 없습니다"; }
+  else if (t.state === "timeout"){ pct = 100; color = "#c0392b"; title = "⚠ " + name + "4분이 지나도 완료 소식이 없습니다"; sub = "카메라 상태를 확인하고 필요하면 다시 시도하세요."; }
+  else if (t.stage === 1){ pct = 4; title = "① " + name + "요청을 보냈습니다 — 카메라 응답 기다리는 중"; sub = el + "초 경과"; }
+  else if (t.stage === 2){
+    pct = Math.min(90, 8 + (now - t.dlStart) / OTA_EST_MS * 82);
+    title = "② " + name + "카메라가 새 펌웨어를 내려받는 중";
+    sub = el + "초 경과 · 진행률은 예상치입니다 · 이 동안 '연결 안 됨'으로 보이는 것은 정상입니다";
+  } else { pct = 95; title = "③ " + name + "다운로드 완료 — 재부팅 중"; sub = el + "초 경과"; }
+  $("otaTitle").textContent = title;
+  $("otaBar").style.width = Math.round(pct) + "%";
+  $("otaBar").style.background = color;
+  $("otaSub").textContent = sub;
+  if (t.state !== "run") clearInterval(otaTick);
+}
+
 $("rebootBtn").addEventListener("click", () => {
   if (S[cur].online !== true){ alert("카메라가 온라인일 때만 재부팅할 수 있습니다."); return; }
-  if (!confirm("카메라를 재부팅할까요?\n\n- 약 30초~1분 동안 카메라가 꺼집니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
+  if (!confirm("[" + camName(cur) + "] 카메라를 재부팅할까요?\n\n- 약 30초~1분 동안 카메라가 꺼집니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
   if (send({cmd: "reboot"})){
     S[cur].otaUntil = Date.now() + 180000;   // 재부팅 중에는 '연결 끊김' 경보를 내지 않음
     log("🔄 카메라 재부팅 요청 (1분 정도 걸립니다)");
