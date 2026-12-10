@@ -157,6 +157,11 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 .ovtop{align-items:flex-start}
 .ovbadge{display:inline-flex;align-items:center;gap:6px;margin-top:4px;padding:2px 9px;border-radius:11px;font-size:12px;font-weight:bold;color:#fff;background:rgba(0,0,0,.6);border:1px solid var(--hud);text-shadow:none}
 .ovai{font-size:12px;color:#fff;text-shadow:0 0 4px #000,0 1px 3px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+#ovTop .row{flex-wrap:nowrap;gap:8px}
+#ovTop .ovl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ovTop button{flex:none;white-space:nowrap}
+#ovTop{padding:7px 12px}
+.aiflow{margin-top:6px}
 .compact .ovai,.compact .ovhint{display:none}
 .compact .ovbadge{font-size:11px;padding:1px 7px}
 .gauge{display:inline-block;width:54px;height:7px;border-radius:4px;background:rgba(255,255,255,.25);vertical-align:middle;overflow:hidden;margin:0 4px}
@@ -201,10 +206,10 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
   <section class="pg" id="pg-ov">
     <div class="panel" id="ovTop">
       <div class="row">
-        <div><span class="pulse" id="ovPulse"></span> <h3 id="ovState">AI 적치물 감시 중</h3> <span id="ovSummary" class="hint">-</span></div>
-        <button class="blue small" onclick="refreshAll()">📷 전체 새로고침</button>
+        <div class="ovl"><span class="pulse" id="ovPulse"></span> <h3 id="ovState">AI 적치물 감시 중</h3> <span id="ovSummary" class="hint">-</span></div>
+        <button class="blue small" onclick="refreshAll()">📷 새로고침</button>
       </div>
-      <div class="aiflow"><span class="st" id="ovS1">① 1초마다 화면 변화 분석</span>→<span class="st" id="ovS2">② 의심되면 AI가 사진 판정</span>→<span class="st" id="ovS3">③ 적치물이면 경보</span></div>
+      <div class="aiflow"><span class="st" id="ovS1">① 1초마다 변화 분석</span>→<span class="st" id="ovS2">② 의심 시 AI가 사진 판정</span>→<span class="st" id="ovS3">③ 적치물이면 경보</span></div>
     </div>
     <div id="ovGrid"></div>
   </section>
@@ -585,8 +590,10 @@ function layoutOverview(grid, n){
   const gap = 8, chrome = 14;
   const W = grid.clientWidth || (window.innerWidth - 24);
   const top = grid.getBoundingClientRect().top + window.scrollY;
-  const tb = $("tabbar").offsetHeight || 60;
-  const availH = Math.max(160, window.innerHeight - top - tb - 14);
+  const padB = parseFloat(getComputedStyle(document.body).paddingBottom) || 76;   // 하단 탭바가 차지하는 자리
+  const ft = $("ftr");
+  const ftH = ft ? ft.offsetHeight + 14 : 0;                                       // 맨 아래 회사 문구
+  const availH = Math.max(160, window.innerHeight - top - padB - ftH - 6);
   let best = null;
   for (let k = 1; k <= n; k++){
     const rows = Math.ceil(n / k);
@@ -717,7 +724,7 @@ function renderOverview(){
   $("ovS1").className = "st" + (anyOn ? " on" : "");
   $("ovS2").className = "st" + (anyCheck ? " on amber" : "");
   $("ovS3").className = "st" + (anyAlarm ? " on red" : "");
-  $("ovSummary").textContent = "카메라 " + CAMS.length + "대 · 정상 " + nOk + " · 경보 " + nAlarm + " · 연결 안 됨 " + nOff;
+  $("ovSummary").textContent = "정상 " + nOk + " · 경보 " + nAlarm + " · 연결 안 됨 " + nOff;
   layoutOverview(grid, CAMS.length);
 }
 function refreshAll(){
@@ -1359,6 +1366,6 @@ try{
   if (s && s.u && s.p){ $("user").value = s.u; $("pass").value = s.p; doConnect(); }
 }catch(e){}
 </script>
-<div style="text-align:center;color:#666;font-size:12px;margin:24px 0 12px">© 2026 보보테크 BOBOTECH · 방화셔터 적치물 감시 시스템</div>
+<div id="ftr" style="text-align:center;color:#666;font-size:12px;margin:8px 0 4px">© 2026 보보테크 BOBOTECH · 방화셔터 적치물 감시 시스템</div>
 </body>
 </html>
