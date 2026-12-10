@@ -166,6 +166,11 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 .compact .ovbadge{font-size:11px;padding:1px 7px}
 .gauge{display:inline-block;width:54px;height:7px;border-radius:4px;background:rgba(255,255,255,.25);vertical-align:middle;overflow:hidden;margin:0 4px}
 .gauge i{display:block;height:100%;background:#00ff55}
+#camTabs button{letter-spacing:.5px;font-weight:700}
+.led{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:4px;vertical-align:middle}
+.led.g{background:#3ddc84;box-shadow:0 0 6px 1px #3ddc84}
+.led.r{background:#ff4d4d;box-shadow:0 0 6px 1px #ff4d4d}
+.led.n{background:#888}
 </style>
 </head>
 <body>
@@ -343,8 +348,8 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
 // ===== 접속 설정 =====
 const HOST = "wss://zeb19810.ala.asia-southeast1.emqxsl.com:8084/mqtt";
 const BASE = "firedoor/";
-// 카메라 목록 (늘리려면 한 줄 추가: {id:"cam3", name:"3호기"})
-const CAMS = [{id:"cam1", name:"1호기"}, {id:"cam2", name:"2호기"}];
+// 카메라 목록 (늘리려면 한 줄 추가: {id:"cam3", name:"AI 3"})
+const CAMS = [{id:"cam1", name:"AI 1"}, {id:"cam2", name:"AI 2"}];
 let cur = CAMS[0].id;                 // 지금 화면에 보고 있는 카메라
 try{ const c = localStorage.getItem("fd_cam"); if (CAMS.some(x => x.id === c)) cur = c; }catch(e){}
 let T = BASE + cur;                   // 지금 보고 있는 카메라의 토픽
@@ -932,16 +937,18 @@ function renderCamTabs(){
   box.textContent = "";
   const ov = document.createElement("button");
   ov.className = "mode" + (curPage === "ov" ? " active" : "");
-  ov.textContent = "📊 통합" + (currentKeys.length ? " 🚨" : "");
+  ov.textContent = "통합 AI 관제" + (currentKeys.length ? " 🚨" : "");
   ov.onclick = () => goPage("ov");
   box.appendChild(ov);
   CAMS.forEach(c => {
     const st = S[c.id];
     const b = document.createElement("button");
     b.className = "mode" + (curPage !== "ov" && c.id === cur ? " active" : "");
-    const dot = st.online === true ? "🟢" : st.online === false ? "🔴" : "⚪";
-    const warn = currentKeys.some(k => k.indexOf(c.id + ":") === 0) ? " 🚨" : "";
-    b.textContent = c.name + " " + dot + warn;
+    const warnOn = currentKeys.some(k => k.indexOf(c.id + ":") === 0);
+    const led = document.createElement("i");
+    led.className = "led " + (warnOn ? "r" : st.online === true ? "g" : st.online === false ? "r" : "n");
+    b.appendChild(document.createTextNode(c.name + " "));
+    b.appendChild(led);
     b.onclick = () => { if (curPage === "ov") openCam(c.id); else selectCam(c.id); };
     box.appendChild(b);
   });
