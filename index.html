@@ -335,7 +335,9 @@ details summary{cursor:pointer;font-size:14px;padding:8px 0;color:#ddd}
     <div class="panel">
       <h3>펌웨어</h3>
       <p id="fwVer" class="hint" style="margin:0 0 10px">펌웨어 버전: 확인 중</p>
-      <button id="otaBtn" type="button">⬆ 펌웨어 업데이트</button>
+      <div style="margin:0 0 12px"><label class="hint" for="otaFile" style="display:block;margin-bottom:6px">① 업데이트할 펌웨어 파일(.bin) 선택 — 올린 파일과 같은 것</label><input type="file" id="otaFile" accept=".bin"><div id="otaFileInfo" class="hint" style="margin-top:6px"></div></div>
+      <button id="otaBtn" type="button">② 펌웨어 업데이트 (Netlify)</button>
+      <button id="otaGhBtn" type="button">② 펌웨어 업데이트 (GitHub)</button>
       <button id="rebootBtn" type="button" class="danger" style="margin-left:6px">🔄 카메라 재부팅</button>
       <div id="otaBox" style="display:none;margin-top:14px">
         <div id="otaTitle" style="font-size:14px;line-height:1.5;margin-bottom:8px"></div>
@@ -1235,7 +1237,7 @@ $("swMonitor").addEventListener("click", () => {
 });
 $("swSaver").addEventListener("click", () => send({cmd: "saver", on: !saverOn}));
 
-$("otaBtn").addEventListener("click", () => {
+$("otaBtn").addEventListener("click-old", () => {   // 옛 핸들러(지문 없음): 사용 안 함, 아래 새 핸들러가 대신함
   if (S[cur].online !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
   if (!confirm("[" + camName(cur) + "] 펌웨어를 업데이트할까요?\n\n- 새 펌웨어 파일을 카메라가 직접 받습니다 (LTE 데이터 약 1.3MB)\n- 1~2분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
   if (send({cmd: "ota"})){
@@ -1247,6 +1249,57 @@ $("otaBtn").addEventListener("click", () => {
 
 // 업데이트 진행 표시: 카메라는 받는 동안 서버 연결을 끊어서 실제 %는 알 수 없으므로,
 // 단계(요청 → 다운로드 → 재부팅 → 완료/실패)와 경과 시간, '예상' 진행률을 보여줌
+// 업데이트 파일의 지문(SHA-256)을 브라우저에서 계산해 업데이트 명령과 함께 보냄 (카메라가 받은 파일과 대조해 다르면 설치하지 않음)
+let otaFile = null;
+function fwTypeOf(ver){ const m = /-cam(\d+)$/.exec(ver); return m ? "cam" + m[1] : "cam1"; }
+$("otaFile").addEventListener("change", async () => {
+  otaFile = null;
+  const f = $("otaFile").files[0], info = $("otaFileInfo");
+  if (!f){ info.textContent = ""; return; }
+  info.textContent = "파일을 확인하는 중...";
+  try{
+    const buf = await f.arrayBuffer();
+    const u8 = new Uint8Array(buf);
+    if (u8[0] !== 0xE9 || f.size < 100000){ info.textContent = "❌ 펌웨어 파일이 아닙니다. 컴파일된 .ino.bin 파일을 고르세요."; return; }
+    const dig = await crypto.subtle.digest("SHA-256", buf);
+    const sha = Array.from(new Uint8Array(dig)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const txt = new TextDecoder("latin1").decode(u8);
+    let ver = (/FWMARK:([0-9A-Za-z._-]+)/.exec(txt) || [])[1] || "";
+    if (!ver) ver = (/202[6-9]-\d\d-\d\d[a-z]?-cam\d+/.exec(txt) || /202[6-9]-\d\d-\d\d[a-z]?/.exec(txt) || [])[0] || "";
+    otaFile = {name: f.name, size: f.size, sha: sha, ver: ver};
+    info.textContent = "✅ " + f.name + " · " + Math.round(f.size / 1024) + " KB · " +
+      (ver ? "펌웨어 " + ver + " (" + camName(fwTypeOf(ver)) + "용)" : "버전 확인 불가") + " · 지문 " + sha.slice(0, 12) + "…";
+  }catch(e){ info.textContent = "❌ 파일을 읽지 못했습니다: " + e.message; }
+});
+function otaPin(){
+  if (!otaFile){ alert("먼저 ①에서 업데이트할 펌웨어 파일(.bin)을 선택하세요.\n(컴파일해서 서버에 올린 것과 같은 파일)"); return null; }
+  if (otaFile.ver && fwTypeOf(otaFile.ver) !== cur){
+    alert("이 파일은 [" + camName(fwTypeOf(otaFile.ver)) + "]용입니다. 지금 선택한 카메라는 [" + camName(cur) + "]입니다.\n파일을 다시 확인하세요.");
+    return null;
+  }
+  if (!otaFile.ver && !confirm("파일 안에서 버전을 찾지 못했습니다. 카메라 종류를 확인할 수 없는데 계속할까요?")) return null;
+  return {sha: otaFile.sha, size: otaFile.size};
+}
+$("otaBtn").addEventListener("click", () => {
+  const pin = otaPin(); if (!pin) return;
+  if (S[cur].online !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
+  if (!confirm("[" + camName(cur) + "] 펌웨어 " + (otaFile.ver || "?") + " 로 업데이트할까요? (Netlify)\n\n- 카메라가 서버에서 새 펌웨어를 직접 받고, 받은 파일의 지문이 선택한 파일과 같을 때만 설치합니다\n- 몇 분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다")) return;
+  if (send(Object.assign({cmd: "ota", src: "nl"}, pin))){
+    S[cur].otaUntil = Date.now() + 240000;
+    log("⬆ 펌웨어 업데이트 요청 - Netlify (몇 분 걸리며 카메라가 잠시 꺼집니다)");
+    otaStart(cur);
+  }
+});
+$("otaGhBtn").addEventListener("click", () => {
+  const pin = otaPin(); if (!pin) return;
+  if (S[cur].online !== true){ alert("카메라가 온라인일 때만 업데이트할 수 있습니다."); return; }
+  if (!confirm("[" + camName(cur) + "] 펌웨어 " + (otaFile.ver || "?") + " 로 업데이트할까요? (GitHub)\n\n- 카메라가 GitHub 주소에서 새 펌웨어를 직접 받습니다 (LTE 데이터 약 1.3MB)\n- 몇 분 동안 카메라가 꺼지고 자동으로 재부팅됩니다\n- 그동안은 적치물을 감지하지 못합니다\n- 이 기능은 펌웨어 2026-12-11i 이상에서만 동작합니다 (이전 펌웨어는 Netlify에서 받습니다)")) return;
+  if (send(Object.assign({cmd: "ota", src: "gh"}, pin))){
+    S[cur].otaUntil = Date.now() + 240000;
+    log("⬆ 펌웨어 업데이트 요청 - GitHub (몇 분 걸리며 카메라가 잠시 꺼집니다)");
+    otaStart(cur);
+  }
+});
 let otaT = null, otaTick = null;
 const OTA_EST_MS = 80000;      // AI 1 기준 다운로드 소요 시간(약 1~1.3분)
 const OTA_TIMEOUT_MS = 1200000;
