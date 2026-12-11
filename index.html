@@ -1101,8 +1101,9 @@ function onMessage(topic, payload){
     return;
   }
   if (kind === "event"){
-    let msg = text;
-    try{ msg = JSON.parse(text).msg; }catch(e){}
+    let msg = text, ota = null;
+    try{ const j = JSON.parse(text); msg = j.msg; ota = j.ota || null; }catch(e){}
+    if (ota){ otaProg(id, ota); return; }       // 진행 보고는 기록에 남기지 않고 진행 표시에만 반영
     log("[" + camName(id) + "] " + msg);
     if (aiWaitCam === id && /AI 분석 중|AI 판정|감시 중지/.test(msg)){ aiWaitCam = null; clearTimeout(aiWaitTimer); }
     otaTrack(id, String(msg));
@@ -1248,12 +1249,27 @@ $("otaBtn").addEventListener("click", () => {
 // 단계(요청 → 다운로드 → 재부팅 → 완료/실패)와 경과 시간, '예상' 진행률을 보여줌
 let otaT = null, otaTick = null;
 const OTA_EST_MS = 80000;      // AI 1 기준 다운로드 소요 시간(약 1~1.3분)
-const OTA_TIMEOUT_MS = 240000;
+const OTA_TIMEOUT_MS = 1200000;
 function otaStart(id){
-  otaT = {cam: id, start: Date.now(), stage: 1, dlStart: 0, state: "run", msg: ""};
+  otaT = {cam: id, start: Date.now(), stage: 1, dlStart: 0, state: "run", msg: "", cur: 0, total: 0, conns: 0, fails: 0, rssi: 0, lastRep: 0};
   $("otaBox").style.display = "block";
   clearInterval(otaTick);
   otaTick = setInterval(otaRender, 500);
+  otaRender();
+}
+// 카메라가 다운로드 도중 보내는 실제 진행값: [받은 바이트, 전체 바이트, 연결 횟수, 끊김 횟수, 카메라 기준 경과초, 신호]
+function otaProg(id, a){
+  if (!Array.isArray(a) || a.length < 6) return;
+  if (!otaT || otaT.state !== "run" || otaT.cam !== id){       // 다른 브라우저에서 시작한 업데이트도 따라서 보여줌
+    otaT = {cam: id, start: Date.now() - a[4] * 1000, stage: 2, dlStart: Date.now() - a[4] * 1000, state: "run", msg: "",
+            cur: 0, total: 0, conns: 0, fails: 0, rssi: 0, lastRep: 0};
+    $("otaBox").style.display = "block";
+    clearInterval(otaTick);
+    otaTick = setInterval(otaRender, 500);
+  }
+  otaT.stage = 2;
+  if (!otaT.dlStart) otaT.dlStart = Date.now();
+  otaT.cur = a[0]; otaT.total = a[1]; otaT.conns = a[2]; otaT.fails = a[3]; otaT.rssi = a[5]; otaT.lastRep = Date.now();
   otaRender();
 }
 function otaTrack(id, msg){
@@ -1276,12 +1292,26 @@ function otaRender(){
   else if (t.state === "fail"){ pct = 100; color = "#c0392b"; title = "❌ " + name + "업데이트 실패: " + t.msg; sub = "카메라는 기존 펌웨어로 계속 동작합니다. (" + el + "초 경과)"; }
   else if (t.state === "deferred"){ pct = 100; color = "#b9770e"; title = "⏸ " + name + "경보 중이라 업데이트가 미뤄졌습니다"; sub = "경보가 풀린 뒤 다시 눌러 주세요."; }
   else if (t.state === "none"){ pct = 100; color = "#555"; title = "ℹ " + name + "업데이트할 내용이 없습니다"; }
-  else if (t.state === "timeout"){ pct = 100; color = "#c0392b"; title = "⚠ " + name + "4분이 지나도 완료 소식이 없습니다"; sub = "카메라 상태를 확인하고 필요하면 다시 시도하세요."; }
+  else if (t.state === "timeout"){ pct = 100; color = "#c0392b"; title = "⚠ " + name + "20분이 지나도 완료 소식이 없습니다"; sub = "카메라 상태를 확인하고 필요하면 다시 시도하세요."; }
   else if (t.stage === 1){ pct = 4; title = "① " + name + "요청을 보냈습니다 — 카메라 응답 기다리는 중"; sub = el + "초 경과"; }
   else if (t.stage === 2){
-    pct = Math.min(90, 8 + (now - t.dlStart) / OTA_EST_MS * 82);
-    title = "② " + name + "카메라가 새 펌웨어를 내려받는 중";
-    sub = el + "초 경과 · 진행률은 예상치입니다 · 이 동안 '연결 안 됨'으로 보이는 것은 정상입니다";
+    if (t.total > 0){                                     // 카메라가 알려준 실제 받은 양
+      const frac = Math.min(1, t.cur / t.total), ago = Math.round((now - t.lastRep) / 1000);
+      pct = 5 + frac * 85;
+      title = "② " + name + "새 펌웨어를 내려받는 중 — " + Math.round(frac * 100) + "% (" +
+              Math.round(t.cur / 1024) + " / " + Math.round(t.total / 1024) + " KB)";
+      sub = el + "초 경과 · 카메라가 보고한 실제 수신량 · 연결 " + t.conns + "회 · 끊김 " + t.fails + "회 · 신호 " + t.rssi +
+            "dBm · 마지막 보고 " + ago + "초 전";
+      if (ago > 100){ color = "#b9770e"; sub += " · ⚠ 보고가 늦어지고 있습니다 (신호가 약하면 정상일 수 있음)"; }
+    } else if (now - t.dlStart > 60000){                  // 60초 넘게 보고가 없음 = 진행값을 보내지 않는 옛 펌웨어
+      pct = Math.min(90, 8 + (now - t.dlStart) / OTA_EST_MS * 82);
+      title = "② " + name + "카메라가 새 펌웨어를 내려받는 중";
+      sub = el + "초 경과 · 이 카메라 펌웨어는 실제 진행값을 보내지 않아 진행률은 예상치입니다";
+    } else {
+      pct = 5;
+      title = "② " + name + "내려받기 시작 — 첫 진행 보고를 기다리는 중";
+      sub = el + "초 경과 · 아직 진행률을 알 수 없습니다 · 이 동안 '연결 안 됨'으로 보이는 것은 정상입니다";
+    }
   } else { pct = 95; title = "③ " + name + "다운로드 완료 — 재부팅 중"; sub = el + "초 경과"; }
   $("otaTitle").textContent = title;
   $("otaBar").style.width = Math.round(pct) + "%";
